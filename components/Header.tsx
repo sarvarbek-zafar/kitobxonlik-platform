@@ -29,11 +29,11 @@ export default function Header() {
           <span /><span /><span />
         </button>
         <nav className={open ? "nav open" : "nav"}>
-          {links.map((l) => (
+          {[...links, ...(player?.role === "admin" ? [{ href: "/admin", label: "Admin" }] : [])].map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              className={path === l.href ? "nav-link active" : "nav-link"}
+              className={path === l.href || (l.href === "/admin" && path.startsWith("/admin/")) ? "nav-link active" : "nav-link"}
               onClick={() => setOpen(false)}
             >
               {l.label}

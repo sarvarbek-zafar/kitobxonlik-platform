@@ -16,7 +16,8 @@ export type AnswerResult = {
   correct_title: string;
 };
 export type LeaderRow = { display_name: string; best_score: number; rounds_played: number };
-export type Player = { id: string; first_name: string; last_name: string; phone: string; email: string; login: string };
+export type Role = "user" | "admin";
+export type Player = { id: string; first_name: string; last_name: string; phone: string; email: string; login: string; role: Role };
 export type Stats = {
   summary: { rounds: number; correct: number; total: number; best_timed: number };
   recent: { mode: Mode; score: number; total: number; finished_at: string }[];
@@ -35,7 +36,7 @@ function detail(d: unknown, status: number): string {
   return `Xatolik yuz berdi (${status})`;
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/py${path}`, {
     credentials: "same-origin",
     ...init,

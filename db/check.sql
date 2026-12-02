@@ -3,9 +3,9 @@
 -- Faqat o'qiydi, hech narsani o'zgartirmaydi.
 -- =====================================================================
 
--- 1. Kerakli jadvallar bormi? (7 qatorning hammasida mavjud = true bo'lishi kerak)
+-- 1. Kerakli jadvallar bormi? (8 qatorning hammasida mavjud = true bo'lishi kerak)
 SELECT t AS jadval, to_regclass('public.' || t) IS NOT NULL AS mavjud
-FROM unnest(ARRAY['books','excerpts','questions','players','sessions','rounds','round_items']) AS t;
+FROM unnest(ARRAY['books','excerpts','questions','players','sessions','rounds','round_items','audit_log']) AS t;
 
 -- 2. Eski tizimdan qolgan narsa yo'qmi? (login_codes = false bo'lishi kerak)
 SELECT to_regclass('public.login_codes') IS NOT NULL AS login_codes_qolgan;
@@ -30,3 +30,6 @@ GROUP BY b.id ORDER BY parchalar DESC, b.title LIMIT 50;
 -- 6. Indekslar
 SELECT tablename AS jadval, indexname AS indeks
 FROM pg_indexes WHERE schemaname = 'public' ORDER BY tablename, indexname;
+
+-- 7. Adminlar (kamida bitta bo'lishi kerak)
+SELECT first_name, last_name, login, role, blocked_at FROM players WHERE role = 'admin';

@@ -121,6 +121,26 @@ ALTER TABLE players DROP CONSTRAINT IF EXISTS players_login_key;
 -- 2c. Parchalar: matn bo'yicha UNIQUE cheklovi o'rniga md5 indeksi (uzun matnlar uchun).
 ALTER TABLE excerpts DROP CONSTRAINT IF EXISTS excerpts_book_id_text_key;
 
+-- 2d. Rollar va boshqaruv (admin panel).
+--     role: 'user' — oddiy o'yinchi (hamma yangi akkauntlar), 'admin' — admin panelga kiradi.
+--     Birinchi adminni qo'lda tayinlang:  UPDATE players SET role = 'admin' WHERE login = 'sizning_login';
+ALTER TABLE players ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE players ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;   -- NULL emas = bloklangan (kira olmaydi, reytingda yo'q)
+ALTER TABLE books   ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;  -- false = o'yindan yashirilgan
+ALTER TABLE excerpts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+
+-- Admin amallari jurnali: kim, qachon, nimani o'zgartirdi
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          BIGSERIAL PRIMARY KEY,
+    actor_id    UUID REFERENCES players(id) ON DELETE SET NULL,
+    actor_name  TEXT NOT NULL,                -- o'yinchi o'chirilsa ham ism qolsin
+    action      TEXT NOT NULL,                -- masalan: book.update, excerpt.hide, user.block
+    entity      TEXT NOT NULL,                -- book | excerpt | user | import
+    entity_id   TEXT,
+    details     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 
 -- ---------------------------------------------------------------------
 -- 3. Indekslar
@@ -140,6 +160,8 @@ DROP INDEX IF EXISTS rounds_player_idx;  -- eski (faqat player_id) indeks, quyid
 CREATE INDEX IF NOT EXISTS rounds_player_recent_idx ON rounds(player_id, finished_at DESC);  -- profil: so'nggi raundlar
 CREATE INDEX IF NOT EXISTS rounds_leaderboard_idx ON rounds(mode, score DESC) WHERE finished_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS round_items_question_idx ON round_items(question_id);
+CREATE INDEX IF NOT EXISTS round_items_correct_idx ON round_items(correct);
+CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at DESC);
 
 
 -- ---------------------------------------------------------------------
@@ -163,6 +185,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rounds_score_range') THEN
         ALTER TABLE rounds ADD CONSTRAINT rounds_score_range CHECK (score >= 0 AND score <= total) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'players_role_known') THEN
+        ALTER TABLE players ADD CONSTRAINT players_role_known CHECK (role IN ('user', 'admin')) NOT VALID;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_type_known') THEN
         ALTER TABLE questions ADD CONSTRAINT questions_type_known CHECK (type IN ('excerpt_book', 'mcq')) NOT VALID;

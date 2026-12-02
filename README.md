@@ -32,8 +32,33 @@ scripts/        apply_schema.py (sxema), import_excel.py (dataset importi), rese
 4. 5 marta ketma-ket noto'g'ri parol kiritilsa, akkaunt 15 daqiqaga bloklanadi; blok tugagach yana 5 ta urinish beriladi.
 5. Sessiya `kx_session` httpOnly cookie'da, 30 kun amal qiladi. O'yin va natijalar faqat tizimga kirganlar uchun.
 6. Profil sahifasida parolni o'zgartirish mumkin; o'zgartirilganda boshqa qurilmalardagi sessiyalar yopiladi.
-7. Parolni unutganlar uchun (email orqali tiklash yo'q): admin `python scripts/reset_password.py <login yoki email>` bilan vaqtinchalik parol oladi va foydalanuvchiga beradi; u kirgach Profilda o'z parolini qo'yadi.
+7. Parolni unutganlar uchun (email orqali tiklash yo'q): admin **Admin panel → Foydalanuvchilar → Parolni tiklash** (yoki `python scripts/reset_password.py <login yoki email>`) bilan vaqtinchalik parol oladi va foydalanuvchiga beradi; u kirgach Profilda o'z parolini qo'yadi.
 8. Reytingda faqat "Ism F." ko'rinadi; telefon, email va login hech kimga ko'rsatilmaydi.
+
+## Rollar va admin panel
+
+Ikki rol bor: **user** (ro'yxatdan o'tgan hamma) va **admin**. Rol `players.role` ustunida; ruxsat har bir
+`/api/py/admin/*` so'rovida serverda tekshiriladi (oddiy foydalanuvchi API'ga to'g'ridan-to'g'ri murojaat qilsa ham 403 oladi).
+
+**Birinchi adminni tayinlash** (bir marta, Neon SQL Editor'da; avval saytda ro'yxatdan o'ting):
+
+```sql
+UPDATE players SET role = 'admin' WHERE login = 'sizning_login';
+```
+
+Sahifani yangilang — menyuda **Admin** paydo bo'ladi (`/admin`). Keyingi adminlarni panelning o'zida tayinlaysiz.
+
+| Bo'lim | Imkoniyatlar |
+|---|---|
+| Umumiy | Foydalanuvchilar, faollik, raundlar, to'g'ri javoblar foizi, kunlik grafik, eng qiyin parchalar |
+| Kitoblar | Qo'shish, nom/muallifni tuzatish, o'yindan yashirish, ikki xil yozilgan kitobni birlashtirish, bo'sh kitobni o'chirish |
+| Parchalar | Qidiruv va filtr, qo'shish, matnni tuzatish, boshqa kitobga ko'chirish, yashirish, o'yinda berilmaganini o'chirish |
+| Excel import | `.xlsx` yuklash → oldindan ko'rish (yangi/mavjud kitoblar, o'xshash nom ogohlantirishi, o'tkaziladigan qatorlar) → saqlash |
+| Foydalanuvchilar | Qidiruv, bloklash (darhol chiqariladi, kira olmaydi, reytingda ko'rinmaydi), admin huquqi berish/olish, parolni tiklash, qulfni ochish |
+| Jurnal | Har bir admin amali: kim, qachon, nimani o'zgartirgan (avvalgi → yangi qiymat) |
+
+Himoya qoidalari: o'yinda ishlatilgan kitob/parchani o'chirib bo'lmaydi (faqat yashirish — statistika saqlanadi);
+admin o'zini bloklay yoki userga tushira olmaydi; o'yinda kamida 4 ta faol kitob qolishi shart.
 
 ## Vercel + Neon'ga joylash
 
@@ -57,5 +82,5 @@ npm run dev                    # Next.js :3000 + FastAPI :8000
 
 ## Keyingi qadamlar
 
-- Admin panel: kitob/parchalarni tahrirlash, OCR xatolarini tuzatish
+- Admin panel: tanlovlarni boshqarish (sana, ishtirokchilar), natijalarni Excel'ga eksport
 - Tanlov rejimi (belgilangan vaqtdagi umumiy raund), Telegram Mini App

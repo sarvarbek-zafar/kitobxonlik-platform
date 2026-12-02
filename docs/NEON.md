@@ -67,13 +67,24 @@ Ikkala variant ham qayta ishga tushirilsa dublikat yaratmaydi. Ustun nomlarini E
 moslang (berilmasa: 1-ustun parcha, 2-ustun kitob nomi). 40 belgidan qisqa parchalar o'tkazib yuboriladi
 (`--min-length` bilan o'zgartiriladi).
 
+## 3a. O'zingizni admin qilish
+
+Saytda ro'yxatdan o'ting, keyin SQL Editor'da (loginni o'zingiznikiga almashtiring):
+
+```sql
+UPDATE players SET role = 'admin' WHERE login = 'sizning_login' RETURNING first_name, login, role;
+```
+
+Natijada bitta qator chiqishi kerak. Saytni yangilang — menyuda **Admin** paydo bo'ladi. Shundan keyin kitob,
+parcha, import va foydalanuvchilarni admin paneldan boshqarasiz; quyidagi 5-bo'limdagi SQL'lar zaxira yo'l sifatida qoladi.
+
 ## 4. Tekshirish
 
 1. `db/check.sql` → 4-natija: `kitoblar_yetarli = true`, `savollar_bor = true`.
 2. Brauzerda: `https://<sayt>.vercel.app/api/py/health` → `{"ok":true,"books":…,"excerpts":…}`.
 3. Saytda ro'yxatdan o'ting va bitta raund o'ynang.
 
-## 5. Kundalik boshqaruv (SQL Editor'da)
+## 5. Kundalik boshqaruv (SQL Editor'da — admin panel ishlamay qolsa)
 
 ```sql
 -- Savolni o'yindan olib tashlash (o'chirmasdan — eski raundlar buzilmaydi)

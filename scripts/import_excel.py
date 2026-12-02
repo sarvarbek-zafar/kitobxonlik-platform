@@ -18,27 +18,10 @@ import sys
 import psycopg
 from openpyxl import load_workbook
 
+# Tozalash qoidalari sayt (admin panel importi) bilan aynan bir xil bo'lishi uchun API'dan olinadi.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from api.index import clean_text, clean_title, title_key  # noqa: E402
 
-def clean_text(s: str) -> str:
-    """OCR matnini yengil tozalash: qatordagi bo'g'in ko'chirishlarini birlashtirish, bo'shliqlar."""
-    s = s.replace("­", "")                      # yumshoq defis
-    s = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", s)      # "сўз-\nлар" -> "сўзлар"
-    s = re.sub(r"\s+", " ", s)
-    s = re.sub(r"\s+([,.;:!?»)])", r"\1", s)
-    s = re.sub(r"([«(])\s+", r"\1", s)
-    return s.strip()
-
-
-def title_key(title: str) -> str:
-    t = title.lower()
-    t = re.sub(r"[«»\"“”„'‘’`ʻʼ]", "", t)
-    t = re.sub(r"\s+", " ", t)
-    return t.strip(" .")
-
-
-def clean_title(title: str) -> str:
-    t = re.sub(r"\s+", " ", title).strip()
-    return t.strip("«»\"“” ")
 
 
 def main() -> None:

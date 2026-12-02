@@ -13,7 +13,7 @@ import psycopg
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "db" / "schema.sql"
-TABLES = ["books", "excerpts", "questions", "players", "sessions", "rounds", "round_items"]
+TABLES = ["books", "excerpts", "questions", "players", "sessions", "rounds", "round_items", "audit_log"]
 
 url = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
 if not url:
