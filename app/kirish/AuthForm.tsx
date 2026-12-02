@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
+import { ListPicker, useLists } from "@/components/ListGate";
 
 type Tab = "register" | "login";
 
@@ -16,7 +17,7 @@ function formatPhone(v: string) {
   return "+" + p.join(" ");
 }
 
-const empty = { first_name: "", last_name: "", phone: "+998 ", email: "", login: "", password: "", password2: "" };
+const empty = { first_name: "", last_name: "", phone: "+998 ", email: "", login: "", password: "", password2: "", list_code: "" };
 
 export default function AuthForm() {
   const router = useRouter();
@@ -30,6 +31,7 @@ export default function AuthForm() {
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lists = useLists();
 
   useEffect(() => {
     if (player) router.replace(next);
@@ -52,6 +54,10 @@ export default function AuthForm() {
     setError(null);
     if (tab === "register" && form.password !== form.password2) {
       setError("Parollar bir xil emas");
+      return;
+    }
+    if (tab === "register" && !form.list_code) {
+      setError("Tanlov va toifangizni tanlang");
       return;
     }
     setBusy(true);
@@ -106,6 +112,11 @@ export default function AuthForm() {
                 Elektron pochta
                 <input required type="email" autoComplete="email" value={form.email} onChange={set("email")} placeholder="siz@example.com" maxLength={120} />
               </label>
+              <div className="field">
+                Tanlov va toifa
+                <ListPicker value={form.list_code} onChange={(c) => setForm({ ...form, list_code: c })} lists={lists} />
+                <span className="hint">Faqat bir marta tanlanadi. Keyin o&apos;zgartirish uchun admin bilan bog&apos;laning.</span>
+              </div>
             </>
           )}
           <label className="field">

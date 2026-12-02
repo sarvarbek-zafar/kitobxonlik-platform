@@ -35,6 +35,18 @@ scripts/        apply_schema.py (sxema), import_excel.py (dataset importi), rese
 7. Parolni unutganlar uchun (email orqali tiklash yo'q): admin **Admin panel → Foydalanuvchilar → Parolni tiklash** (yoki `python scripts/reset_password.py <login yoki email>`) bilan vaqtinchalik parol oladi va foydalanuvchiga beradi; u kirgach Profilda o'z parolini qo'yadi.
 8. Reytingda faqat "Ism F." ko'rinadi; telefon, email va login hech kimga ko'rsatilmaydi.
 
+## Tanlov ro'yxatlari va toifalar
+
+Nizomdagi 4 ta adabiyotlar ro'yxati (`book_lists`): **Yosh kitobxon** 10–14, 15–19, 20–30 yosh va **Yosh kitobxon oila**.
+Bitta kitob bir nechta ro'yxatda bo'lishi mumkin (`book_list_items`). Katalog manbasi — `data/katalog.xlsx`
+(165 yozuv, 152 noyob kitob); uni **Admin → Excel import → Katalog** orqali yuklaysiz/yangilaysiz.
+
+- Foydalanuvchi toifani **bir marta** tanlaydi (ro'yxatdan o'tishda; eski akkauntlar — keyingi kirishda). Keyin faqat admin o'zgartiradi.
+- Parchalar, test variantlari, yozma javob tekshiruvi va reyting faqat o'z toifasi ro'yxati bo'yicha.
+- Kitobning **muqobil nomlari** (`books.aliases`) yozma javobda ham qabul qilinadi (masalan, «Temirchining tillolari» → «Bir asr hikoyati…»).
+- `/kitoblar` — ro'yxatlar katalogi (muallif, janr, Mutolaa belgisi, parchalar soni).
+- Profilda **«Eng ko'p xato qilgan asarlaringiz»** va **«Xatolar ustida ishlash»** raundi (70% savol zaif asarlardan; reytingga yozilmaydi).
+
 ## Rollar va admin panel
 
 Ikki rol bor: **user** (ro'yxatdan o'tgan hamma) va **admin**. Rol `players.role` ustunida; ruxsat har bir

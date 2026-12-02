@@ -67,6 +67,12 @@ Ikkala variant ham qayta ishga tushirilsa dublikat yaratmaydi. Ustun nomlarini E
 moslang (berilmasa: 1-ustun parcha, 2-ustun kitob nomi). 40 belgidan qisqa parchalar o'tkazib yuboriladi
 (`--min-length` bilan o'zgartiriladi).
 
+## 3b. Kitoblar katalogini yuklash
+
+Admin bo'lgach: **Admin panel → Excel import → Katalog** → `data/katalog.xlsx` → natijani ko'rib **Saqlash**.
+Bu 4 ta tanlov ro'yxatini (152 kitob) yaratadi va bazadagi kitoblarni rasmiy nomlarga moslaydi
+(eski nomlar muqobil nom bo'lib qoladi). Katalog yuklanmaguncha o'yinchilar parcha ololmaydi.
+
 ## 3a. O'zingizni admin qilish
 
 Saytda ro'yxatdan o'ting, keyin SQL Editor'da (loginni o'zingiznikiga almashtiring):

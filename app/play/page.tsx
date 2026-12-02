@@ -1,37 +1,55 @@
 import Link from "next/link";
+import ListGate from "@/components/ListGate";
 import RequireAuth from "@/components/RequireAuth";
 import { MODES, MODE_ORDER, TASK_TITLE } from "@/lib/modes";
 import Game from "./Game";
 
-export const metadata = { title: "Mashq — Kitobxon" };
+export const metadata = { title: "Parchani toping — Kitobxon" };
 
-export default async function PlayPage({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
-  const { mode } = await searchParams;
+export default async function PlayPage({ searchParams }: { searchParams: Promise<{ mode?: string; focus?: string }> }) {
+  const { mode, focus } = await searchParams;
+  const isFocus = focus === "1";
   if (mode !== "timed" && mode !== "practice") {
     return (
       <RequireAuth>
-        <section className="section narrow">
-          <span className="eyebrow">Mashq</span>
-          <h1 className="page-title">{TASK_TITLE}</h1>
-          <p className="muted">10 ta parcha beriladi. Javob berish usulini tanlang:</p>
-          <div className="grid-2">
-            {MODE_ORDER.map((m) => (
-              <Link key={m} href={`/play?mode=${m}`} className={`panel mode-card link-card${m === "timed" ? " featured" : ""}`}>
-                <h3>
-                  {MODES[m].icon} {MODES[m].label}
-                </h3>
-                <span className="mode-time">⏱ {MODES[m].seconds} soniya</span>
-                <p className="muted">{MODES[m].desc}</p>
-              </Link>
-            ))}
-          </div>
-        </section>
+        <ListGate>
+          <section className="section narrow">
+            <span className="eyebrow">{isFocus ? "Xatolar ustida ishlash" : "Mashq"}</span>
+            <h1 className="page-title">{TASK_TITLE}</h1>
+            <p className="muted">
+              {isFocus
+                ? "Parchalarning ko'pchiligi siz ko'p xato qilgan asarlardan olinadi. Bu raundlar reytingga yozilmaydi."
+                : "Toifangiz ro'yxatidagi kitoblardan 10 ta parcha beriladi."}{" "}
+              Javob berish usulini tanlang:
+            </p>
+            <div className="grid-2">
+              {MODE_ORDER.map((m) => (
+                <Link
+                  key={m}
+                  href={`/play?mode=${m}${isFocus ? "&focus=1" : ""}`}
+                  className={`panel mode-card link-card${m === "timed" ? " featured" : ""}`}
+                >
+                  <h3>
+                    {MODES[m].icon} {MODES[m].label}
+                  </h3>
+                  <span className="mode-time">⏱ {MODES[m].seconds} soniya</span>
+                  <p className="muted">{MODES[m].desc}</p>
+                </Link>
+              ))}
+            </div>
+            <p className="muted small">
+              <Link href="/kitoblar" className="link">Toifangiz kitoblari ro&apos;yxati →</Link>
+            </p>
+          </section>
+        </ListGate>
       </RequireAuth>
     );
   }
   return (
     <RequireAuth>
-      <Game key={mode} mode={mode} />
+      <ListGate>
+        <Game key={`${mode}-${isFocus}`} mode={mode} focus={isFocus} />
+      </ListGate>
     </RequireAuth>
   );
 }

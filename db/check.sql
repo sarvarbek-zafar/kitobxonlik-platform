@@ -3,9 +3,9 @@
 -- Faqat o'qiydi, hech narsani o'zgartirmaydi.
 -- =====================================================================
 
--- 1. Kerakli jadvallar bormi? (8 qatorning hammasida mavjud = true bo'lishi kerak)
+-- 1. Kerakli jadvallar bormi? (10 qatorning hammasida mavjud = true bo'lishi kerak)
 SELECT t AS jadval, to_regclass('public.' || t) IS NOT NULL AS mavjud
-FROM unnest(ARRAY['books','excerpts','questions','players','sessions','rounds','round_items','audit_log']) AS t;
+FROM unnest(ARRAY['books','excerpts','questions','players','sessions','rounds','round_items','audit_log','book_lists','book_list_items']) AS t;
 
 -- 2. Eski tizimdan qolgan narsa yo'qmi? (login_codes = false bo'lishi kerak)
 SELECT to_regclass('public.login_codes') IS NOT NULL AS login_codes_qolgan;
@@ -33,3 +33,11 @@ FROM pg_indexes WHERE schemaname = 'public' ORDER BY tablename, indexname;
 
 -- 7. Adminlar (kamida bitta bo'lishi kerak)
 SELECT first_name, last_name, login, role, blocked_at FROM players WHERE role = 'admin';
+
+-- 8. Tanlov ro'yxatlari: har ro'yxatda nechta kitob va nechtasida parcha bor
+SELECT l.code, l.contest, l.title, count(i.book_id) AS kitoblar,
+       count(DISTINCT e.book_id) AS parchasi_bor
+FROM book_lists l
+LEFT JOIN book_list_items i ON i.list_code = l.code
+LEFT JOIN excerpts e ON e.book_id = i.book_id
+GROUP BY l.code ORDER BY l.sort;

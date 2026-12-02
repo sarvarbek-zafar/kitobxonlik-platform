@@ -378,7 +378,8 @@ select:focus, textarea:focus { outline: 2px solid var(--lime); outline-offset: 1
 .badge.warn { background: var(--bad-soft); color: var(--bad); }
 .badge.admin { background: rgba(233, 194, 90, .16); color: var(--gold); border-color: rgba(233, 194, 90, .4); }
 .badge.new { background: rgba(233, 194, 90, .16); color: var(--gold); }
-.table.users { min-width: 900px; }
+.table.users { min-width: 1000px; }
+.table.users select { padding: 6px 10px; font-size: .85rem; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .flash { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .error-box { background: var(--bad-soft); border: 1px solid rgba(255, 120, 95, .45); color: var(--bad); border-radius: 12px; padding: 10px 12px; font-size: .92rem; }
@@ -417,3 +418,23 @@ input[type="file"] { padding: 10px; }
 .chart-x { display: grid; grid-template-columns: 28px 1fr; gap: 8px; margin-top: 6px; font-size: .72rem; color: var(--muted); }
 .chart-x-in { display: flex; gap: 2px; }
 .chart-x-in span { flex: 1; text-align: center; white-space: nowrap; }
+
+/* ---------- Toifa tanlash va katalog ---------- */
+.list-picker { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 4px 0; }
+.list-opt {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; cursor: pointer;
+  padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .05); color: var(--text);
+}
+.list-opt:hover { border-color: var(--glass-border); }
+.list-opt.active { border-color: var(--lime); background: var(--ok-soft); box-shadow: 0 0 0 1px var(--lime) inset; }
+.book-grid { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.book-card { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .03); }
+.book-num { flex: 0 0 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .85rem; background: rgba(255, 255, 255, .08); color: var(--muted); }
+.book-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.weak-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.weak-list li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
+.weak-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.weak-bar span { display: block; height: 100%; background: #7ba31a; border-radius: 3px; }
+.check-row { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 0; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: .9rem; cursor: pointer; }
+.check input { width: auto; accent-color: var(--lime); }

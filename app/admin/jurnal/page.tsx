@@ -17,6 +17,8 @@ const ACTIONS: Record<string, string> = {
   "excerpt.show": "Parchani o'yinga qaytardi",
   "excerpt.delete": "Parchani o'chirdi",
   import: "Excel'dan import qildi",
+  "catalog.import": "Katalogni yukladi",
+  "user.list": "Toifani o'zgartirdi",
   "user.block": "Foydalanuvchini blokladi",
   "user.unblock": "Blokdan chiqardi",
   "user.role": "Rolni o'zgartirdi",
@@ -35,7 +37,8 @@ const FILTERS = [
 const KEYS: Record<string, string> = {
   title: "nomi", author: "muallif", is_active: "o'yinda", text: "matn", book_id: "kitob", role: "rol",
   from: "qaysi", into: "qayerga", moved: "ko'chirildi", duplicates: "takroriy", file: "fayl",
-  new_books: "yangi kitob", new_excerpts: "yangi parcha", skipped: "o'tkazildi", already_in_db: "bazada bor",
+  new_books: "yangi kitob", genre: "janr", aliases: "muqobil nomlar", in_mutolaa: "Mutolaa", lists: "ro'yxatlar",
+  list_code: "toifa", books: "kitoblar", renamed: "qayta nomlandi", new_excerpts: "yangi parcha", skipped: "o'tkazildi", already_in_db: "bazada bor",
 };
 
 function describe(d: Record<string, unknown>) {

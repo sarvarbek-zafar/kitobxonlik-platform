@@ -3,14 +3,22 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Flash } from "@/components/AdminShell";
+import { useLists } from "@/components/ListGate";
 import { admin, type AdminBook } from "@/lib/admin";
+import type { BookList } from "@/lib/api";
+
+const shortList = (l?: BookList) => (!l ? "?" : l.contest === "Yosh kitobxon oila" ? "Oila" : l.title);
 
 type Msg = { ok: boolean; text: string } | null;
 
-function BookRow({ b, all, onDone }: { b: AdminBook; all: AdminBook[]; onDone: (m: Msg) => void }) {
+function BookRow({ b, all, lists, onDone }: { b: AdminBook; all: AdminBook[]; lists: BookList[]; onDone: (m: Msg) => void }) {
   const [mode, setMode] = useState<"view" | "edit" | "merge">("view");
   const [title, setTitle] = useState(b.title);
   const [author, setAuthor] = useState(b.author ?? "");
+  const [genre, setGenre] = useState(b.genre ?? "");
+  const [aliases, setAliases] = useState(b.aliases.join("; "));
+  const [mutolaa, setMutolaa] = useState(b.in_mutolaa);
+  const [inLists, setInLists] = useState<string[]>(b.lists);
   const [into, setInto] = useState<number | "">("");
   const [busy, setBusy] = useState(false);
 
@@ -35,13 +43,43 @@ function BookRow({ b, all, onDone }: { b: AdminBook; all: AdminBook[]; onDone: (
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => {
-                await admin.updateBook(b.id, { title, author });
+                await admin.updateBook(b.id, {
+                  title,
+                  author,
+                  genre,
+                  aliases: aliases.split(/[;\n]/).map((x) => x.trim()).filter(Boolean),
+                  in_mutolaa: mutolaa,
+                  lists: inLists,
+                });
                 return `«${title}» saqlandi`;
               });
             }}
           >
             <label className="field grow">Nomi<input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} /></label>
             <label className="field">Muallif<input value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={120} placeholder="ixtiyoriy" /></label>
+            <label className="field">Janr<input value={genre} onChange={(e) => setGenre(e.target.value)} maxLength={60} placeholder="roman, qissa…" /></label>
+            <label className="field grow">
+              Muqobil nomlar
+              <input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="; bilan ajrating — yozma javobda ham qabul qilinadi" />
+            </label>
+            <div className="field">
+              Ro&apos;yxatlar
+              <div className="check-row">
+                {lists.map((l) => (
+                  <label key={l.code} className="check">
+                    <input
+                      type="checkbox"
+                      checked={inLists.includes(l.code)}
+                      onChange={(e) => setInLists(e.target.checked ? [...inLists, l.code] : inLists.filter((c) => c !== l.code))}
+                    />
+                    {shortList(l)}
+                  </label>
+                ))}
+                <label className="check">
+                  <input type="checkbox" checked={mutolaa} onChange={(e) => setMutolaa(e.target.checked)} /> Mutolaa&apos;da bor
+                </label>
+              </div>
+            </div>
             <button className="btn primary sm" disabled={busy}>Saqlash</button>
             <button type="button" className="btn ghost sm" onClick={() => setMode("view")}>Bekor</button>
           </form>
@@ -82,7 +120,15 @@ function BookRow({ b, all, onDone }: { b: AdminBook; all: AdminBook[]; onDone: (
     <tr className={b.is_active ? "" : "dim-row"}>
       <td>
         <b>{b.title}</b>
-        {b.author && <div className="muted small">{b.author}</div>}
+        <div className="muted small">
+          {b.author || "muallif ko'rsatilmagan"}
+          {b.genre ? ` · ${b.genre}` : ""}
+          {b.aliases.length > 0 && <> · <i>{b.aliases.join("; ")}</i></>}
+        </div>
+        <div className="badges">
+          {b.lists.map((c) => <span key={c} className="badge off">{shortList(lists.find((l) => l.code === c))}</span>)}
+          {b.in_mutolaa && <span className="badge ok">Mutolaa</span>}
+        </div>
       </td>
       <td className="tnum">
         <Link href={`/admin/parchalar?book=${b.id}`} className="link">{b.active_excerpts} / {b.excerpts}</Link>
@@ -126,14 +172,16 @@ function BookRow({ b, all, onDone }: { b: AdminBook; all: AdminBook[]; onDone: (
 export default function BooksPage() {
   const [rows, setRows] = useState<AdminBook[] | null>(null);
   const [q, setQ] = useState("");
+  const [listFilter, setListFilter] = useState("");
+  const lists = useLists() ?? [];
   const [msg, setMsg] = useState<Msg>(null);
   const [form, setForm] = useState({ title: "", author: "" });
   const [all, setAll] = useState<AdminBook[]>([]);
 
   const load = useCallback(() => {
-    admin.books(q).then((r) => setRows(r.rows)).catch((e) => setMsg({ ok: false, text: e.message }));
+    admin.books(q, listFilter || undefined).then((r) => setRows(r.rows)).catch((e) => setMsg({ ok: false, text: e.message }));
     admin.books().then((r) => setAll(r.rows)).catch(() => {});
-  }, [q]);
+  }, [q, listFilter]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
@@ -172,7 +220,11 @@ export default function BooksPage() {
 
       <div className="panel">
         <div className="toolbar">
-          <input type="search" placeholder="Kitob yoki muallif bo'yicha qidirish…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input type="search" placeholder="Kitob, muallif yoki muqobil nom bo'yicha qidirish…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select value={listFilter} onChange={(e) => setListFilter(e.target.value)} aria-label="Ro'yxat">
+            <option value="">Barcha ro&apos;yxatlar</option>
+            {lists.map((l) => <option key={l.code} value={l.code}>{l.contest === "Yosh kitobxon oila" ? "Oila" : `${l.contest} ${l.title}`}</option>)}
+          </select>
           <span className="muted small">{rows ? `${rows.length} ta kitob` : ""}</span>
         </div>
         <p className="muted small">
@@ -183,7 +235,9 @@ export default function BooksPage() {
           <table className="table">
             <thead><tr><th>Kitob</th><th>Parchalar (faol / jami)</th><th>Holat</th><th>Amallar</th></tr></thead>
             <tbody>
-              {rows?.map((b) => <BookRow key={`${b.id}-${b.title}-${b.is_active}`} b={b} all={all} onDone={done} />)}
+              {rows?.map((b) => (
+                <BookRow key={`${b.id}-${b.title}-${b.is_active}-${b.lists.join()}-${b.aliases.join()}-${b.in_mutolaa}`} b={b} all={all} lists={lists} onDone={done} />
+              ))}
             </tbody>
           </table>
         </div>

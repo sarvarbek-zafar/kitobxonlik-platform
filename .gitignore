@@ -11,3 +11,4 @@ venv/
 data/*.xlsx
 next-env.d.ts
 *.tsbuildinfo
+!data/katalog.xlsx

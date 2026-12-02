@@ -3,12 +3,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Flash, Pager } from "@/components/AdminShell";
 import { useAuth } from "@/components/AuthProvider";
+import { useLists } from "@/components/ListGate";
 import { admin, fmtDate, type AdminUser, type Paged } from "@/lib/admin";
 
 type Msg = { ok: boolean; text: string } | null;
 
 export default function UsersPage() {
   const { player } = useAuth();
+  const lists = useLists() ?? [];
+  const listName = (c: string | null) => {
+    const l = lists.find((x) => x.code === c);
+    return !c ? "tanlanmagan" : !l ? c : l.contest === "Yosh kitobxon oila" ? "Oila" : l.title;
+  };
   const [data, setData] = useState<Paged<AdminUser> | null>(null);
   const [q, setQ] = useState("");
   const [role, setRole] = useState("all");
@@ -86,6 +92,7 @@ export default function UsersPage() {
                 <th>Foydalanuvchi</th>
                 <th>Aloqa</th>
                 <th>Rol / holat</th>
+                <th>Toifa</th>
                 <th>O&apos;yin</th>
                 <th>Amallar</th>
               </tr>
@@ -110,6 +117,23 @@ export default function UsersPage() {
                         {u.blocked_at && <Badge kind="warn">Bloklangan</Badge>}
                         {u.locked && <Badge kind="warn">Vaqtincha qulflangan</Badge>}
                       </div>
+                    </td>
+                    <td className="small">
+                      <select
+                        value={u.list_code ?? ""}
+                        disabled={busy === u.id}
+                        aria-label="Toifa"
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          act(u, `${name(u)} toifasi «${listName(v || null)}» ga o'zgartirilsinmi?`, async () => {
+                            await admin.updateUser(u.id, { list_code: v });
+                            return v ? `${name(u)} toifasi: ${listName(v)}` : `${name(u)} keyingi kirishda toifani qayta tanlaydi`;
+                          });
+                        }}
+                      >
+                        <option value="">— tanlanmagan —</option>
+                        {lists.map((l) => <option key={l.code} value={l.code}>{listName(l.code)}</option>)}
+                      </select>
                     </td>
                     <td className="small">
                       {u.rounds} raund

@@ -2,24 +2,46 @@
 
 import { useEffect, useState } from "react";
 import { api, type LeaderRow, type Mode } from "@/lib/api";
+import { useAuth } from "@/components/AuthProvider";
+import { useLists } from "@/components/ListGate";
 
 const medals = ["🥇", "🥈", "🥉"];
 
 export default function Leaderboard() {
+  const { player, loading } = useAuth();
+  const lists = useLists();
+  const [list, setList] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("timed");
   const [rows, setRows] = useState<LeaderRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Boshlang'ich: foydalanuvchi toifasi (reyting har toifa uchun alohida)
   useEffect(() => {
+    if (loading || list || !lists?.length) return;
+    setList(player?.list_code ?? lists[0].code);
+  }, [loading, player, lists, list]);
+
+  useEffect(() => {
+    if (!list) return;
     setRows(null);
     setError(null);
-    api.leaderboard(mode).then((d) => setRows(d.rows)).catch((e) => setError(e.message));
-  }, [mode]);
+    api.leaderboard(list, mode).then((d) => setRows(d.rows)).catch((e) => setError(e.message));
+  }, [list, mode]);
 
   return (
     <section className="section narrow">
       <h1 className="page-title">Reyting</h1>
-      <div className="tabs inline" role="tablist">
+      {lists && (
+        <div className="tabs inline wrap" role="tablist" aria-label="Toifa">
+          {lists.map((l) => (
+            <button key={l.code} role="tab" aria-selected={l.code === list} className={l.code === list ? "tab active" : "tab"} onClick={() => setList(l.code)}>
+              {l.contest === "Yosh kitobxon oila" ? "Oila" : l.title}
+              {player?.list_code === l.code ? " ★" : ""}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="tabs inline" role="tablist" aria-label="Usul">
         <button role="tab" aria-selected={mode === "timed"} className={mode === "timed" ? "tab active" : "tab"} onClick={() => setMode("timed")}>Test</button>
         <button role="tab" aria-selected={mode === "practice"} className={mode === "practice" ? "tab active" : "tab"} onClick={() => setMode("practice")}>Yozma javob</button>
       </div>

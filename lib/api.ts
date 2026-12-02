@@ -4,6 +4,7 @@ export type Mode = "practice" | "timed";
 export type Round = {
   round_id: string;
   mode: Mode;
+  focus?: boolean;
   time_limit_ms: number | null;
   items: Item[];
 };
@@ -17,7 +18,27 @@ export type AnswerResult = {
 };
 export type LeaderRow = { display_name: string; best_score: number; rounds_played: number };
 export type Role = "user" | "admin";
-export type Player = { id: string; first_name: string; last_name: string; phone: string; email: string; login: string; role: Role };
+export type Player = {
+  id: string;
+  first_name: string;
+  last_name: string;
+  phone: string;
+  email: string;
+  login: string;
+  role: Role;
+  list_code: string | null; // tanlov va toifa (bir marta tanlanadi)
+};
+export type BookList = { code: string; contest: string; title: string; books: number; books_with_excerpts: number };
+export type CatalogBook = {
+  id: number;
+  title: string;
+  author: string | null;
+  genre: string | null;
+  in_mutolaa: boolean;
+  position: number | null;
+  excerpts: number;
+};
+export type WeakBook = { id: number; title: string; author: string | null; asked: number; wrong: number; correct_pct: number };
 export type Stats = {
   summary: { rounds: number; correct: number; total: number; best_timed: number };
   recent: { mode: Mode; score: number; total: number; finished_at: string }[];
@@ -54,7 +75,7 @@ const post = (body?: unknown): RequestInit => ({
 
 export const api = {
   me: () => call<{ player: Player | null }>("/auth/me"),
-  register: (b: { first_name: string; last_name: string; phone: string; email: string; login: string; password: string }) =>
+  register: (b: { first_name: string; last_name: string; phone: string; email: string; login: string; password: string; list_code: string }) =>
     call<{ player: Player }>("/auth/register", post(b)),
   login: (login: string, password: string) => call<{ player: Player }>("/auth/login", post({ login, password })),
   changePassword: (current_password: string, new_password: string) =>
@@ -62,9 +83,14 @@ export const api = {
   logout: () => call<{ ok: boolean }>("/auth/logout", post()),
   stats: () => call<Stats>("/me/stats"),
 
-  createRound: (mode: Mode) => call<Round>("/rounds", post({ mode })),
+  createRound: (mode: Mode, focus = false) => call<Round>("/rounds", post({ mode, focus })),
   answer: (roundId: string, b: { position: number; book_id?: number; text?: string; time_ms: number }) =>
     call<AnswerResult>(`/rounds/${roundId}/answer`, post(b)),
   finish: (roundId: string) => call<{ score: number; total: number; mode: Mode }>(`/rounds/${roundId}/finish`, post()),
-  leaderboard: (mode: Mode) => call<{ rows: LeaderRow[] }>(`/leaderboard?mode=${mode}`),
+  leaderboard: (list: string, mode: Mode) => call<{ rows: LeaderRow[] }>(`/leaderboard?list=${encodeURIComponent(list)}&mode=${mode}`),
+  lists: () => call<{ rows: BookList[] }>("/lists"),
+  chooseList: (list_code: string) => call<{ player: Player }>("/me/list", post({ list_code })),
+  catalog: (list: string) =>
+    call<{ list: { code: string; contest: string; title: string }; rows: CatalogBook[] }>(`/catalog?list=${encodeURIComponent(list)}`),
+  weakBooks: () => call<{ rows: WeakBook[] }>("/me/weak-books"),
 };

@@ -142,6 +142,41 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 
+-- 2e. Tanlov ro'yxatlari (nizom, 5-ilova) va toifalar.
+--     Bitta kitob bir nechta ro'yxatda bo'lishi mumkin (masalan, "Qoraqalpoqnoma": 15–19 va oila).
+CREATE TABLE IF NOT EXISTS book_lists (
+    code     TEXT PRIMARY KEY,                 -- yk_10_14 | yk_15_19 | yk_20_30 | oila
+    contest  TEXT NOT NULL,                    -- "Yosh kitobxon" | "Yosh kitobxon oila"
+    title    TEXT NOT NULL,                    -- toifa nomi: "10–14 yosh", "Oila"
+    sort     SMALLINT NOT NULL DEFAULT 0
+);
+INSERT INTO book_lists (code, contest, title, sort) VALUES
+    ('yk_10_14', 'Yosh kitobxon', '10–14 yosh', 1),
+    ('yk_15_19', 'Yosh kitobxon', '15–19 yosh', 2),
+    ('yk_20_30', 'Yosh kitobxon', '20–30 yosh', 3),
+    ('oila',     'Yosh kitobxon oila', 'Oila', 4)
+ON CONFLICT (code) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS book_list_items (
+    list_code  TEXT NOT NULL REFERENCES book_lists(code) ON DELETE CASCADE,
+    book_id    BIGINT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    position   SMALLINT,                       -- nizomdagi tartib raqami
+    PRIMARY KEY (list_code, book_id)
+);
+
+ALTER TABLE books ADD COLUMN IF NOT EXISTS genre TEXT;                                   -- roman, qissa, doston...
+ALTER TABLE books ADD COLUMN IF NOT EXISTS aliases TEXT[] NOT NULL DEFAULT '{}';         -- yozma javobda ham qabul qilinadigan nomlar
+ALTER TABLE books ADD COLUMN IF NOT EXISTS in_mutolaa BOOLEAN NOT NULL DEFAULT false;    -- "Mutolaa"da mavjud
+
+-- Foydalanuvchi toifasi: bir marta o'zi tanlaydi, keyin faqat admin o'zgartiradi.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS list_code TEXT REFERENCES book_lists(code);
+ALTER TABLE players ADD COLUMN IF NOT EXISTS list_chosen_at TIMESTAMPTZ;
+
+-- Raund qaysi toifa ro'yxati bo'yicha o'ynalgan va "xatolar ustida ishlash" rejimimi
+ALTER TABLE rounds ADD COLUMN IF NOT EXISTS list_code TEXT REFERENCES book_lists(code);
+ALTER TABLE rounds ADD COLUMN IF NOT EXISTS focus BOOLEAN NOT NULL DEFAULT false;
+
+
 -- ---------------------------------------------------------------------
 -- 3. Indekslar
 -- ---------------------------------------------------------------------
@@ -162,6 +197,8 @@ CREATE INDEX IF NOT EXISTS rounds_leaderboard_idx ON rounds(mode, score DESC) WH
 CREATE INDEX IF NOT EXISTS round_items_question_idx ON round_items(question_id);
 CREATE INDEX IF NOT EXISTS round_items_correct_idx ON round_items(correct);
 CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS book_list_items_book_idx ON book_list_items(book_id);
+CREATE INDEX IF NOT EXISTS rounds_list_leaderboard_idx ON rounds(list_code, mode, score DESC) WHERE finished_at IS NOT NULL AND NOT focus;
 
 
 -- ---------------------------------------------------------------------

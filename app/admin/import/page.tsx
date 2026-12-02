@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/AdminShell";
-import { admin, type ImportSummary } from "@/lib/admin";
+import { admin, type CatalogSummary, type ImportSummary } from "@/lib/admin";
 
-export default function ImportPage() {
+function ExcerptImport() {
   const [file, setFile] = useState<File | null>(null);
   const [sum, setSum] = useState<ImportSummary | null>(null);
   const [busy, setBusy] = useState(false);
@@ -153,6 +153,122 @@ export default function ImportPage() {
           )}
         </>
       )}
+    </>
+  );
+}
+
+
+function CatalogImport() {
+  const [file, setFile] = useState<File | null>(null);
+  const [sum, setSum] = useState<CatalogSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(f: File, commit: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      setSum(await admin.importCatalog(f, commit));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="panel">
+        <h2 className="h3">Kitoblar katalogi (tanlov ro&apos;yxatlari)</h2>
+        <p className="muted small">
+          <code>data/katalog.xlsx</code> shablonidagi fayl: ro&apos;yxat kodi, kitob nomi, janr, muallif, Mutolaa, muqobil nomlar.
+          Fayldagi har bir ro&apos;yxat to&apos;liq yangilanadi. Mavjud kitoblar rasmiy yoki muqobil nomi orqali topiladi — parchalari va
+          statistikasi saqlanadi. Avval natija ko&apos;rsatiladi.
+        </p>
+        <input
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
+            setSum(null);
+            if (f) run(f, false);
+          }}
+        />
+        {busy && <p className="muted">Fayl tekshirilmoqda…</p>}
+        {error && <p className="error">{error}</p>}
+      </div>
+
+      {sum && (
+        <>
+          {sum.committed && <div className="notice">✓ Katalog saqlandi: {sum.books} ta kitob ({sum.new_books} tasi yangi).</div>}
+          <div className="admin-tiles">
+            <div className="panel stat"><span className="stat-n">{sum.books}</span><span>Kitob</span><span className="muted small">noyob</span></div>
+            <div className="panel stat"><span className="stat-n">{sum.new_books}</span><span>Yangi</span></div>
+            <div className="panel stat"><span className="stat-n">{sum.matched}</span><span>Bazada bor</span><span className="muted small">ma&apos;lumoti yangilanadi</span></div>
+            <div className="panel stat"><span className="stat-n">{sum.problem_count}</span><span>Muammoli qator</span></div>
+          </div>
+          <div className="panel">
+            <h2 className="h3">Ro&apos;yxatlar</h2>
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Tanlov</th><th>Toifa</th><th className="tnum">Kitoblar</th><th className="tnum">Ro&apos;yxatdan chiqadi</th></tr></thead>
+                <tbody>
+                  {sum.lists.map((l) => (
+                    <tr key={l.code}>
+                      <td>{l.contest}</td>
+                      <td>{l.title}</td>
+                      <td className="tnum">{l.books}</td>
+                      <td className="tnum">{l.removed || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          {sum.renamed.length > 0 && (
+            <div className="panel">
+              <h2 className="h3">Rasmiy nomga o&apos;zgartiriladi</h2>
+              <p className="muted small">Eski nom muqobil nom sifatida saqlanadi — yozma javobda u ham qabul qilinadi.</p>
+              <ul className="plain-list small">
+                {sum.renamed.map((r) => <li key={r.from}>«{r.from}» → <b>«{r.to}»</b></li>)}
+              </ul>
+            </div>
+          )}
+          {sum.problem_count > 0 && (
+            <div className="panel">
+              <h2 className="h3">Muammolar</h2>
+              <ul className="plain-list small">
+                {sum.problems.map((p, i) => <li key={i}>{p.row ? `${p.row}-qator: ` : ""}{p.reason}</li>)}
+              </ul>
+            </div>
+          )}
+          {!sum.committed && (
+            <div className="row">
+              <button className="btn primary" disabled={busy || !file} onClick={() => file && run(file, true)}>
+                Saqlash: {sum.books} ta kitob
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+export default function ImportPage() {
+  const [tab, setTab] = useState<"excerpts" | "catalog">("excerpts");
+  return (
+    <>
+      <div className="tabs inline" role="tablist">
+        <button role="tab" aria-selected={tab === "excerpts"} className={tab === "excerpts" ? "tab active" : "tab"} onClick={() => setTab("excerpts")}>
+          Parchalar
+        </button>
+        <button role="tab" aria-selected={tab === "catalog"} className={tab === "catalog" ? "tab active" : "tab"} onClick={() => setTab("catalog")}>
+          Katalog
+        </button>
+      </div>
+      {tab === "excerpts" ? <ExcerptImport /> : <CatalogImport />}
     </>
   );
 }

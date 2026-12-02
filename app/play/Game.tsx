@@ -18,7 +18,7 @@ function feedbackText(r: AnswerResult & { chosen: number | null; typed?: string 
   return `✗ Noto'g'ri. To'g'ri javob: ${title}`;
 }
 
-export default function Game({ mode }: { mode: Mode }) {
+export default function Game({ mode, focus = false }: { mode: Mode; focus?: boolean }) {
   const [round, setRound] = useState<Round | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pos, setPos] = useState(0);
@@ -41,7 +41,7 @@ export default function Game({ mode }: { mode: Mode }) {
     setTyped("");
     setError(null);
     api
-      .createRound(mode)
+      .createRound(mode, focus)
       .then((r) => {
         if (cancelled) return;
         setRound(r);
@@ -51,7 +51,7 @@ export default function Game({ mode }: { mode: Mode }) {
     return () => {
       cancelled = true;
     };
-  }, [mode, attempt]);
+  }, [mode, focus, attempt]);
 
   const typedRef = useRef("");
   typedRef.current = typed;
@@ -122,7 +122,10 @@ export default function Game({ mode }: { mode: Mode }) {
     return (
       <div className="panel center game">
         <p className="error">{error}</p>
-        <Link href="/" className="btn ghost">Bosh sahifa</Link>
+        <div className="row center-row">
+          <Link href="/kitoblar" className="btn ghost">Kitoblar ro&apos;yxati</Link>
+          <Link href="/profil" className="btn ghost">Profil</Link>
+        </div>
       </div>
     );
   if (!round) return <div className="panel center muted game">Savollar tayyorlanmoqda…</div>;
@@ -134,7 +137,7 @@ export default function Game({ mode }: { mode: Mode }) {
     const msg = pct >= 80 ? "Ajoyib! Siz haqiqiy kitobxonsiz." : pct >= 50 ? "Yaxshi natija!" : "Ko'proq o'qing, keyingi safar albatta!";
     return (
       <div className="panel center game result">
-        <span className="eyebrow">Mashq · {MODES[mode].label} yakunlandi</span>
+        <span className="eyebrow">{focus ? "Xatolar ustida ishlash" : "Mashq"} · {MODES[mode].label} yakunlandi</span>
         <div className="score-ring" style={{ ["--p" as string]: `${pct}%` }}>
           <span>{score}<small>/{total}</small></span>
         </div>
@@ -156,7 +159,8 @@ export default function Game({ mode }: { mode: Mode }) {
     <div className="panel game">
       <div className="game-top">
         <span className="muted">
-          <span className="mode-chip">{MODES[round.mode].icon} {MODES[round.mode].label}</span> Savol <b>{pos + 1}</b> / {total}
+          <span className="mode-chip">{MODES[round.mode].icon} {MODES[round.mode].label}</span>
+          {focus && <span className="mode-chip">🎯 Xatolar ustida</span>} Savol <b>{pos + 1}</b> / {total}
         </span>
         <span className="score-pill">Ball: {score}</span>
       </div>

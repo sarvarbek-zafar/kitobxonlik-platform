@@ -6,6 +6,10 @@ export type AdminBook = {
   id: number;
   title: string;
   author: string | null;
+  genre: string | null;
+  aliases: string[];
+  in_mutolaa: boolean;
+  lists: string[];
   is_active: boolean;
   created_at: string;
   excerpts: number;
@@ -35,6 +39,8 @@ export type AdminUser = {
   phone: string;
   email: string;
   role: Role;
+  list_code: string | null;
+  list_chosen_at: string | null;
   blocked_at: string | null;
   created_at: string;
   locked: boolean;
@@ -73,6 +79,19 @@ export type AdminStats = {
   books: { book: string; asked: number; correct_pct: number | null }[];
 };
 
+export type CatalogSummary = {
+  rows: number;
+  books: number;
+  new_books: number;
+  matched: number;
+  renamed: { from: string; to: string }[];
+  lists: { code: string; contest: string; title: string; books: number; removed: number }[];
+  problems: { row: number; reason: string }[];
+  problem_count: number;
+  sample: { title: string; author: string; action: string; lists: string[] }[];
+  committed: boolean;
+};
+
 export type ImportSummary = {
   header: string[];
   excerpt_col: number;
@@ -104,9 +123,12 @@ function qs(params: Record<string, string | number | boolean | null | undefined>
 export const admin = {
   stats: () => call<AdminStats>("/admin/stats"),
 
-  books: (q?: string) => call<{ rows: AdminBook[] }>(`/admin/books${qs({ q })}`),
+  books: (q?: string, list?: string) => call<{ rows: AdminBook[] }>(`/admin/books${qs({ q, list })}`),
   createBook: (b: { title: string; author?: string }) => call<AdminBook>("/admin/books", json("POST", b)),
-  updateBook: (id: number, b: { title?: string; author?: string; is_active?: boolean }) =>
+  updateBook: (
+    id: number,
+    b: { title?: string; author?: string; genre?: string; aliases?: string[]; in_mutolaa?: boolean; lists?: string[]; is_active?: boolean },
+  ) =>
     call<AdminBook>(`/admin/books/${id}`, json("PATCH", b)),
   mergeBook: (id: number, into_id: number) =>
     call<{ ok: boolean; moved: number; duplicates: number }>(`/admin/books/${id}/merge`, json("POST", { into_id })),
@@ -120,29 +142,33 @@ export const admin = {
   deleteExcerpt: (id: number) => call<{ ok: boolean }>(`/admin/excerpts/${id}`, json("DELETE")),
 
   /** Excel faylni xom holda yuboradi (multipart emas): commit=false — oldindan ko'rish. */
-  importFile: async (file: File, opts: { commit: boolean; excerpt_col?: number; title_col?: number }) => {
-    const res = await fetch(`/api/py/admin/import${qs({ ...opts, filename: file.name })}`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: await file.arrayBuffer(),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const d = (data as { detail?: unknown }).detail;
-      throw new ApiError(typeof d === "string" ? d : `Xatolik yuz berdi (${res.status})`, res.status);
-    }
-    return data as ImportSummary;
-  },
+  importFile: (file: File, opts: { commit: boolean; excerpt_col?: number; title_col?: number }) =>
+    upload<ImportSummary>("/admin/import", file, opts),
+  importCatalog: (file: File, commit: boolean) => upload<CatalogSummary>("/admin/catalog-import", file, { commit }),
 
   users: (p: { q?: string; role?: string; status?: string; page?: number }) =>
     call<Paged<AdminUser>>(`/admin/users${qs(p)}`),
-  updateUser: (id: string, b: { role?: Role; blocked?: boolean; unlock?: boolean }) =>
+  updateUser: (id: string, b: { role?: Role; blocked?: boolean; unlock?: boolean; list_code?: string }) =>
     call<AdminUser>(`/admin/users/${id}`, json("PATCH", b)),
   resetPassword: (id: string) => call<{ temp_password: string }>(`/admin/users/${id}/reset-password`, json("POST")),
 
   audit: (p: { entity?: string; page?: number }) => call<Paged<AuditRow>>(`/admin/audit${qs(p)}`),
 };
+
+async function upload<T>(path: string, file: File, opts: Record<string, string | number | boolean | undefined>): Promise<T> {
+  const res = await fetch(`/api/py${path}${qs({ ...opts, filename: file.name })}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: await file.arrayBuffer(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = (data as { detail?: unknown }).detail;
+    throw new ApiError(typeof d === "string" ? d : `Xatolik yuz berdi (${res.status})`, res.status);
+  }
+  return data as T;
+}
 
 export const fmtDate = (s: string | null, time = true) =>
   s

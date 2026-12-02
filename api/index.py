@@ -15,7 +15,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -58,6 +58,7 @@ class RegisterIn(BaseModel):
     email: str = Field(min_length=5, max_length=120)
     login: str = Field(min_length=3, max_length=30)
     password: str = Field(min_length=1, max_length=128)
+    list_code: str | None = Field(default=None, max_length=20)  # tanlov va toifa (bir martalik)
 
 
 class LoginIn(BaseModel):
@@ -72,6 +73,7 @@ class ChangePasswordIn(BaseModel):
 
 class RoundIn(BaseModel):
     mode: Literal["practice", "timed"] = "practice"
+    focus: bool = False  # "Xatolar ustida ishlash": ko'proq zaif asarlardan
 
 
 class AnswerIn(BaseModel):
@@ -179,7 +181,7 @@ def start_session(conn, response: Response, player_id) -> None:
     )
 
 
-PLAYER_COLS = "id, first_name, last_name, phone, email, login, role"
+PLAYER_COLS = "id, first_name, last_name, phone, email, login, role, list_code"
 
 
 @app.post("/api/py/auth/register")
@@ -199,11 +201,14 @@ def register(body: RegisterIn, response: Response):
             raise HTTPException(409, "Bu email bilan allaqachon ro'yxatdan o'tilgan. \"Kirish\" bo'limidan foydalaning.")
         if any(t["p"] for t in taken):
             raise HTTPException(409, "Bu telefon raqami boshqa akkauntga bog'langan.")
+        if body.list_code and not conn.execute("SELECT 1 FROM book_lists WHERE code = %s", (body.list_code,)).fetchone():
+            raise HTTPException(422, "Toifa noto'g'ri tanlangan")
         try:
             player = conn.execute(
-                f"""INSERT INTO players (first_name, last_name, phone, email, login, password_hash)
-                    VALUES (%s, %s, %s, %s, %s, %s) RETURNING {PLAYER_COLS}""",
-                (first, last, phone, email, login, hash_password(body.password)),
+                f"""INSERT INTO players (first_name, last_name, phone, email, login, password_hash, list_code, list_chosen_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s::text IS NULL THEN NULL ELSE now() END)
+                    RETURNING {PLAYER_COLS}""",
+                (first, last, phone, email, login, hash_password(body.password), body.list_code, body.list_code),
             ).fetchone()
         except psycopg.errors.UniqueViolation:
             raise HTTPException(409, "Bu login, email yoki telefon allaqachon ro'yxatdan o'tgan.")
@@ -426,9 +431,12 @@ def title_match(answer: str, title: str) -> tuple[int, float]:
     return best
 
 
-def judge_answer(answer: str, correct_id: int, books: dict[int, str]) -> tuple[bool, str]:
-    """Javobni barcha asarlar bilan solishtiradi. Qaytaradi: (to'g'rimi, holat)."""
-    scores = {bid: title_match(answer, t) for bid, t in books.items()}
+def judge_answer(answer: str, correct_id: int, books: dict[int, str | list[str]]) -> tuple[bool, str]:
+    """Javobni barcha asarlar (rasmiy nom va muqobil nomlari) bilan solishtiradi. Qaytaradi: (to'g'rimi, holat)."""
+    def best(names):
+        return max(title_match(answer, n) for n in ([names] if isinstance(names, str) else names) if n)
+
+    scores = {bid: best(names) for bid, names in books.items()}
     mine = scores.get(correct_id, (0, 0.0))
     if mine[0] == 0:
         return False, "wrong"
@@ -442,36 +450,77 @@ def judge_answer(answer: str, correct_id: int, books: dict[int, str]) -> tuple[b
 
 # ---------- O'yin ----------
 
+LIST_REQUIRED = "Avval tanlov va toifangizni tanlang"
+FOCUS_SHARE = 0.7  # "xatolar ustida ishlash" raundida zaif asarlardan olinadigan savollar ulushi
+
+
+def weak_books(conn, player_id, list_code: str | None, limit: int = 10):
+    """O'yinchi eng ko'p xato qilgan asarlar (kamida 1 ta xato), xato ulushi bo'yicha."""
+    return conn.execute(
+        """SELECT b.id, b.title, b.author, count(*) AS asked,
+                  count(*) FILTER (WHERE NOT ri.is_correct) AS wrong,
+                  round(100.0 * avg(ri.is_correct::int), 0) AS correct_pct
+           FROM round_items ri
+           JOIN rounds r ON r.id = ri.round_id
+           JOIN books b ON b.id = ri.correct
+           WHERE r.player_id = %(p)s AND ri.answered_at IS NOT NULL
+             AND (%(l)s::text IS NULL OR EXISTS (SELECT 1 FROM book_list_items i WHERE i.book_id = b.id AND i.list_code = %(l)s))
+           GROUP BY b.id
+           HAVING count(*) FILTER (WHERE NOT ri.is_correct) > 0
+           ORDER BY avg(ri.is_correct::int), count(*) FILTER (WHERE NOT ri.is_correct) DESC, b.title
+           LIMIT %(n)s""",
+        {"p": player_id, "l": list_code, "n": limit},
+    ).fetchall()
+
+
 @app.post("/api/py/rounds")
 def create_round(body: RoundIn, request: Request):
     with db() as conn:
         player = current_player(request, conn)
-        books = conn.execute("SELECT id, title FROM books WHERE is_active").fetchall()
+        lc = player["list_code"]
+        if not lc:
+            raise HTTPException(409, LIST_REQUIRED)
+        # Variantlar va savollar faqat o'yinchi toifasi ro'yxatidagi faol kitoblardan
+        books = conn.execute(
+            """SELECT b.id, b.title FROM books b JOIN book_list_items i ON i.book_id = b.id
+               WHERE i.list_code = %s AND b.is_active""",
+            (lc,),
+        ).fetchall()
         if len(books) < OPTIONS_PER_QUESTION:
-            raise HTTPException(409, "Bazada kamida 4 ta kitob bo'lishi kerak. Avval datasetni import qiling.")
+            raise HTTPException(409, "Bu toifa ro'yxatida hali yetarli kitob yo'q. Admin katalogni yuklashi kerak.")
         titles = {b["id"]: b["title"] for b in books}
 
-        qs = conn.execute(
-            """SELECT q.id, e.text, e.book_id
+        pool_sql = """SELECT q.id, e.text, e.book_id
                FROM questions q JOIN excerpts e ON e.id = q.excerpt_id JOIN books b ON b.id = e.book_id
+               JOIN book_list_items i ON i.book_id = b.id AND i.list_code = %(l)s
                WHERE q.type = 'excerpt_book' AND q.is_active AND b.is_active
-               ORDER BY random() LIMIT %s""",
-            (ROUND_SIZE,),
+                 AND (%(only)s::bigint[] IS NULL OR e.book_id = ANY(%(only)s))
+                 AND NOT (q.id = ANY(%(skip)s))
+               ORDER BY random() LIMIT %(n)s"""
+        qs = []
+        if body.focus:
+            weak = [w["id"] for w in weak_books(conn, player["id"], lc)]
+            if not weak:
+                raise HTTPException(409, "Hali xato qilgan asarlaringiz yo'q — avval oddiy raund o'ynang.")
+            qs = conn.execute(pool_sql, {"l": lc, "only": weak, "skip": [], "n": round(ROUND_SIZE * FOCUS_SHARE)}).fetchall()
+        qs += conn.execute(
+            pool_sql, {"l": lc, "only": None, "skip": [q["id"] for q in qs], "n": ROUND_SIZE - len(qs)}
         ).fetchall()
+        random.shuffle(qs)
         if not qs:
-            raise HTTPException(409, "Savollar yo'q. Avval datasetni import qiling.")
+            raise HTTPException(409, "Sizning toifangiz kitoblari uchun hali parchalar qo'shilmagan. Tez orada!")
 
         player_id = player["id"]
         round_id = conn.execute(
-            "INSERT INTO rounds (player_id, mode, total) VALUES (%s, %s, %s) RETURNING id",
-            (player_id, body.mode, len(qs)),
+            "INSERT INTO rounds (player_id, mode, total, list_code, focus) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (player_id, body.mode, len(qs), lc, body.focus),
         ).fetchone()["id"]
 
         items = []
         all_ids = list(titles)
         for pos, q in enumerate(qs):
             if body.mode == "practice":
-                options = []  # mashqda variantlar yo'q: javob yozib kiritiladi
+                options = []  # yozma javob: variantlar yo'q
             else:
                 distractors = random.sample([i for i in all_ids if i != q["book_id"]], OPTIONS_PER_QUESTION - 1)
                 options = distractors + [q["book_id"]]
@@ -490,6 +539,7 @@ def create_round(body: RoundIn, request: Request):
     return {
         "round_id": round_id,
         "mode": body.mode,
+        "focus": body.focus,
         "time_limit_ms": TIMED_LIMIT_MS if body.mode == "timed" else PRACTICE_LIMIT_MS,
         "items": items,
     }
@@ -500,7 +550,7 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
     with db() as conn:
         player = current_player(request, conn)
         item = conn.execute(
-            """SELECT ri.options, ri.correct, ri.answered_at, r.mode, r.finished_at, b.title AS correct_title
+            """SELECT ri.options, ri.correct, ri.answered_at, r.mode, r.finished_at, r.list_code, b.title AS correct_title
                FROM round_items ri
                JOIN rounds r ON r.id = ri.round_id
                JOIN books b ON b.id = ri.correct
@@ -522,7 +572,16 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
             is_correct = chosen == item["correct"] and not late
         else:
             text = (body.text or "").strip()
-            books = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM books").fetchall()}
+            # Javob shu toifa ro'yxatidagi kitoblar (rasmiy nom + muqobil nomlar) bilan solishtiriladi
+            books = {
+                r["id"]: [r["title"], *r["aliases"]]
+                for r in conn.execute(
+                    """SELECT b.id, b.title, b.aliases FROM books b
+                       WHERE b.id = %(c)s OR %(l)s::text IS NULL
+                          OR EXISTS (SELECT 1 FROM book_list_items i WHERE i.book_id = b.id AND i.list_code = %(l)s)""",
+                    {"c": item["correct"], "l": item["list_code"]},
+                ).fetchall()
+            }
             ok, match = judge_answer(text, item["correct"], books) if text else (False, "empty")
             # chosen: javob mos kelgan asar (to'g'ri bo'lsa — to'g'ri asar), aks holda NULL
             chosen = item["correct"] if ok else None
@@ -560,19 +619,91 @@ def finish(round_id: UUID, request: Request):
 
 
 @app.get("/api/py/leaderboard")
-def leaderboard(mode: Literal["practice", "timed"] = "timed", limit: int = 20):
+def leaderboard(list_code: str = Query("oila", alias="list", max_length=20), mode: Literal["practice", "timed"] = "timed", limit: int = 20):
+    """Reyting toifa ro'yxati bo'yicha alohida; "xatolar ustida ishlash" raundlari hisobga olinmaydi."""
     limit = max(1, min(limit, 100))
     with db() as conn:
         rows = conn.execute(
             """SELECT p.first_name || ' ' || left(p.last_name, 1) || '.' AS display_name, max(r.score) AS best_score, count(*) AS rounds_played
                FROM rounds r JOIN players p ON p.id = r.player_id
-               WHERE r.finished_at IS NOT NULL AND r.mode = %s AND p.blocked_at IS NULL
+               WHERE r.finished_at IS NOT NULL AND r.mode = %s AND r.list_code = %s AND NOT r.focus
+                 AND p.blocked_at IS NULL
                GROUP BY p.id
                ORDER BY best_score DESC, rounds_played ASC
                LIMIT %s""",
-            (mode, limit),
+            (mode, list_code, limit),
         ).fetchall()
-    return {"mode": mode, "rows": rows}
+    return {"mode": mode, "list": list_code, "rows": rows}
+
+
+# ---------- Toifalar va katalog ----------
+
+class ListChoiceIn(BaseModel):
+    list_code: str = Field(min_length=1, max_length=20)
+
+
+@app.get("/api/py/lists")
+def lists():
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT l.code, l.contest, l.title,
+                      count(DISTINCT i.book_id) AS books,
+                      count(DISTINCT e.book_id) FILTER (WHERE q.is_active AND b.is_active) AS books_with_excerpts
+               FROM book_lists l
+               LEFT JOIN book_list_items i ON i.list_code = l.code
+               LEFT JOIN books b ON b.id = i.book_id
+               LEFT JOIN excerpts e ON e.book_id = i.book_id
+               LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type = 'excerpt_book'
+               GROUP BY l.code ORDER BY l.sort"""
+        ).fetchall()
+    return {"rows": rows}
+
+
+@app.post("/api/py/me/list")
+def choose_list(body: ListChoiceIn, request: Request):
+    """Toifani foydalanuvchi faqat BIR MARTA tanlaydi; keyin uni faqat admin o'zgartiradi."""
+    with db() as conn:
+        player = current_player(request, conn)
+        if player["list_code"]:
+            raise HTTPException(409, "Toifa allaqachon tanlangan. O'zgartirish uchun admin bilan bog'laning.")
+        if not conn.execute("SELECT 1 FROM book_lists WHERE code = %s", (body.list_code,)).fetchone():
+            raise HTTPException(422, "Toifa noto'g'ri tanlangan")
+        row = conn.execute(
+            f"""UPDATE players SET list_code = %s, list_chosen_at = now()
+                WHERE id = %s AND list_code IS NULL RETURNING {PLAYER_COLS}""",
+            (body.list_code, player["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "Toifa allaqachon tanlangan.")
+    return {"player": row}
+
+
+@app.get("/api/py/catalog")
+def catalog(list_code: str = Query("oila", alias="list", max_length=20)):
+    with db() as conn:
+        info = conn.execute("SELECT code, contest, title FROM book_lists WHERE code = %s", (list_code,)).fetchone()
+        if not info:
+            raise HTTPException(404, "Ro'yxat topilmadi")
+        rows = conn.execute(
+            """SELECT b.id, b.title, b.author, b.genre, b.in_mutolaa, i.position,
+                      count(DISTINCT e.id) FILTER (WHERE q.is_active) AS excerpts
+               FROM book_list_items i
+               JOIN books b ON b.id = i.book_id
+               LEFT JOIN excerpts e ON e.book_id = b.id
+               LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type = 'excerpt_book'
+               WHERE i.list_code = %s AND b.is_active
+               GROUP BY b.id, i.position
+               ORDER BY i.position NULLS LAST, b.title""",
+            (list_code,),
+        ).fetchall()
+    return {"list": info, "rows": rows}
+
+
+@app.get("/api/py/me/weak-books")
+def my_weak_books(request: Request):
+    with db() as conn:
+        p = current_player(request, conn)
+        return {"rows": weak_books(conn, p["id"], p["list_code"])}
 
 
 # =====================================================================
@@ -677,6 +808,10 @@ class BookIn(BaseModel):
 class BookPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     author: str | None = Field(default=None, max_length=120)
+    genre: str | None = Field(default=None, max_length=60)
+    aliases: list[str] | None = Field(default=None, max_length=20)
+    in_mutolaa: bool | None = None
+    lists: list[str] | None = Field(default=None, max_length=10)  # qaysi toifa ro'yxatlarida
     is_active: bool | None = None
 
 
@@ -684,8 +819,24 @@ class MergeIn(BaseModel):
     into_id: int
 
 
+def _clean_aliases(aliases: list[str], title: str) -> list[str]:
+    """Bo'sh, takroriy va rasmiy nom bilan bir xil muqobil nomlarni olib tashlaydi."""
+    out, seen = [], {title_key(title)}
+    for a in aliases:
+        a = clean_title(a)
+        if a and title_key(a) not in seen:
+            seen.add(title_key(a))
+            out.append(a[:200])
+    return out
+
+
+BOOK_COLS = """b.id, b.title, b.author, b.genre, b.aliases, b.in_mutolaa, b.is_active,
+    COALESCE((SELECT array_agg(i.list_code ORDER BY l.sort) FROM book_list_items i
+              JOIN book_lists l ON l.code = i.list_code WHERE i.book_id = b.id), '{}') AS lists"""
+
+
 def _book_or_404(conn, book_id: int):
-    b = conn.execute("SELECT id, title, author, is_active FROM books WHERE id = %s", (book_id,)).fetchone()
+    b = conn.execute(f"SELECT {BOOK_COLS} FROM books b WHERE b.id = %s", (book_id,)).fetchone()
     if not b:
         raise HTTPException(404, "Kitob topilmadi")
     return b
@@ -698,21 +849,23 @@ def _title_taken(conn, key: str, except_id: int | None = None):
 
 
 @app.get("/api/py/admin/books")
-def admin_books(request: Request, q: str | None = None):
+def admin_books(request: Request, q: str | None = None, list_code: str | None = Query(None, alias="list")):
     with db() as conn:
         require_admin(request, conn)
         rows = conn.execute(
-            """SELECT b.id, b.title, b.author, b.is_active, b.created_at,
-                      count(DISTINCT e.id) AS excerpts,
-                      count(DISTINCT e.id) FILTER (WHERE q.is_active) AS active_excerpts,
+            f"""SELECT {BOOK_COLS}, b.created_at,
+                      (SELECT count(*) FROM excerpts e WHERE e.book_id = b.id) AS excerpts,
+                      (SELECT count(*) FROM excerpts e JOIN questions q ON q.excerpt_id = e.id
+                        WHERE e.book_id = b.id AND q.is_active) AS active_excerpts,
                       EXISTS (SELECT 1 FROM round_items ri
                               WHERE ri.correct = b.id OR ri.options @> to_jsonb(b.id)) AS used
                FROM books b
-               LEFT JOIN excerpts e ON e.book_id = b.id
-               LEFT JOIN questions q ON q.excerpt_id = e.id
-               WHERE %(q)s::text IS NULL OR b.title ILIKE %(q)s OR b.author ILIKE %(q)s
-               GROUP BY b.id ORDER BY b.title""",
-            {"q": _like(q)},
+               WHERE (%(q)s::text IS NULL OR b.title ILIKE %(q)s OR b.author ILIKE %(q)s
+                      OR array_to_string(b.aliases, ' ') ILIKE %(q)s)
+                 AND (%(l)s::text IS NULL OR EXISTS (SELECT 1 FROM book_list_items i
+                                                    WHERE i.book_id = b.id AND i.list_code = %(l)s))
+               ORDER BY b.title""",
+            {"q": _like(q), "l": list_code},
         ).fetchall()
     return {"rows": rows}
 
@@ -754,6 +907,27 @@ def admin_book_update(book_id: int, body: BookPatch, request: Request):
             if author != old["author"]:
                 conn.execute("UPDATE books SET author = %s WHERE id = %s", (author, book_id))
                 changes["author"] = [old["author"], author]
+        if body.genre is not None and (body.genre.strip() or None) != old["genre"]:
+            conn.execute("UPDATE books SET genre = %s WHERE id = %s", (body.genre.strip() or None, book_id))
+            changes["genre"] = [old["genre"], body.genre.strip() or None]
+        if body.aliases is not None:
+            aliases = _clean_aliases(body.aliases, old["title"] if body.title is None else clean_title(body.title))
+            if aliases != list(old["aliases"]):
+                conn.execute("UPDATE books SET aliases = %s WHERE id = %s", (aliases, book_id))
+                changes["aliases"] = ["; ".join(old["aliases"]), "; ".join(aliases)]
+        if body.in_mutolaa is not None and body.in_mutolaa != old["in_mutolaa"]:
+            conn.execute("UPDATE books SET in_mutolaa = %s WHERE id = %s", (body.in_mutolaa, book_id))
+            changes["in_mutolaa"] = [old["in_mutolaa"], body.in_mutolaa]
+        if body.lists is not None and sorted(set(body.lists)) != sorted(old["lists"]):
+            valid = {r["code"] for r in conn.execute("SELECT code FROM book_lists").fetchall()}
+            if not set(body.lists) <= valid:
+                raise HTTPException(422, "Noma'lum toifa ro'yxati")
+            conn.execute("DELETE FROM book_list_items WHERE book_id = %s AND NOT (list_code = ANY(%s))", (book_id, body.lists))
+            for code in set(body.lists):
+                conn.execute(
+                    "INSERT INTO book_list_items (list_code, book_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (code, book_id)
+                )
+            changes["lists"] = [", ".join(old["lists"]), ", ".join(sorted(set(body.lists)))]
         if body.is_active is not None and body.is_active != old["is_active"]:
             if not body.is_active:
                 left = conn.execute("SELECT count(*) AS n FROM books WHERE is_active AND id <> %s", (book_id,)).fetchone()["n"]
@@ -799,6 +973,15 @@ def admin_book_merge(book_id: int, body: MergeIn, request: Request):
                    FROM jsonb_array_elements(options) v)
                WHERE options @> to_jsonb(%s::bigint)""",
             (src["id"], dst["id"], src["id"]),
+        )
+        conn.execute(
+            """INSERT INTO book_list_items (list_code, book_id, position)
+               SELECT list_code, %s, position FROM book_list_items WHERE book_id = %s ON CONFLICT DO NOTHING""",
+            (dst["id"], src["id"]),
+        )
+        conn.execute(
+            "UPDATE books SET aliases = %s, in_mutolaa = in_mutolaa OR %s WHERE id = %s",
+            (_clean_aliases([*dst["aliases"], src["title"], *src["aliases"]], dst["title"]), src["in_mutolaa"], dst["id"]),
         )
         conn.execute("DELETE FROM books WHERE id = %s", (src["id"],))
         audit(conn, admin, "book.merge", "book", dst["id"],
@@ -1101,16 +1284,161 @@ async def admin_import(request: Request, commit: bool = False, excerpt_col: int 
     return summary
 
 
+# ---------- Admin: katalog (tanlov ro'yxatlari) importi ----------
+
+def _col(header: list[str], *words: str) -> int | None:
+    for i, h in enumerate(header):
+        if any(w in h.lower() for w in words):
+            return i
+    return None
+
+
+@app.post("/api/py/admin/catalog-import")
+async def admin_catalog_import(request: Request, commit: bool = False, filename: str = "katalog.xlsx"):
+    """Katalog Excel'i (data/katalog.xlsx shabloni): ro'yxat kodi, kitob nomi, janr, muallif, Mutolaa, muqobil nomlar.
+    Fayldagi har bir ro'yxat to'liq yangilanadi (fayl — o'sha ro'yxat uchun asosiy manba).
+    Mavjud kitoblar rasmiy nom yoki muqobil nom orqali topiladi; parchalar va statistika saqlanadi."""
+    with db() as conn:
+        require_admin(request, conn)
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "Fayl yuborilmadi")
+    if len(data) > IMPORT_MAX_BYTES:
+        raise HTTPException(413, "Fayl juda katta (4 MB dan oshmasin)")
+    header, rows = _read_xlsx(data)
+    ci = {
+        "list": _col(header, "ro'yxat kodi", "royxat kodi", "kod"),
+        "title": _col(header, "kitob nomi", "adabiyot nomi", "nomi"),
+        "genre": _col(header, "janr"),
+        "author": _col(header, "muallif"),
+        "mutolaa": _col(header, "mutolaa"),
+        "aliases": _col(header, "muqobil"),
+        "pos": _col(header, "t/r", "tartib"),
+    }
+    if ci["list"] is None or ci["title"] is None:
+        raise HTTPException(422, "Faylda \"Ro'yxat kodi\" va \"Kitob nomi\" ustunlari bo'lishi kerak (data/katalog.xlsx shabloniga qarang)")
+    cell = lambda r, k: (str(r[ci[k]]).strip() if ci[k] is not None and ci[k] < len(r) and r[ci[k]] is not None else "")
+
+    with db() as conn:
+        admin = require_admin(request, conn)
+        valid_lists = {r["code"]: r for r in conn.execute("SELECT code, contest, title FROM book_lists ORDER BY sort").fetchall()}
+        existing = conn.execute("SELECT id, title, title_key, aliases, author, genre, in_mutolaa FROM books").fetchall()
+        by_key = {}
+        for b in existing:  # rasmiy nom ustun, keyin muqobil nomlar
+            by_key.setdefault(b["title_key"], b["id"])
+        for b in existing:
+            for a in b["aliases"]:
+                by_key.setdefault(title_key(a), b["id"])
+        ex_by_id = {b["id"]: b for b in existing}
+
+        problems, books, members = [], {}, {}
+        for n, r in enumerate(rows, start=2):
+            code, title = cell(r, "list"), clean_title(cell(r, "title"))
+            if not code and not title:
+                continue
+            if code not in valid_lists:
+                problems.append({"row": n, "reason": f"noma'lum ro'yxat kodi: {code or '(bo`sh)'}"})
+                continue
+            if not title:
+                problems.append({"row": n, "reason": "kitob nomi bo'sh"})
+                continue
+            aliases = [a for a in re.split(r"[;\n]", cell(r, "aliases")) if a.strip()]
+            key = title_key(title)
+            b = books.setdefault(key, {"title": title, "author": "", "genre": "", "mutolaa": False, "aliases": [], "lists": []})
+            b["author"] = b["author"] or cell(r, "author")
+            b["genre"] = b["genre"] or cell(r, "genre")
+            b["mutolaa"] = b["mutolaa"] or cell(r, "mutolaa").lower() in ("ha", "bor", "1", "true", "+", "mavjud", "x")
+            b["aliases"] += aliases
+            pos = cell(r, "pos")
+            b["lists"].append(code)
+            members.setdefault(code, []).append((key, int(float(pos)) if re.fullmatch(r"\d+(\.0)?", pos) else None))
+
+        # Fayldagi kitoblarni bazadagilarga moslash
+        plan = []
+        for key, b in books.items():
+            match = None
+            for k in [key, *[title_key(a) for a in b["aliases"]]]:
+                if k in by_key:
+                    match = by_key[k]
+                    break
+            b["aliases"] = _clean_aliases(b["aliases"], b["title"])
+            if match is None:
+                plan.append({"key": key, "action": "new", "id": None, **b})
+                continue
+            old = ex_by_id[match]
+            rename = old["title"] != b["title"]
+            if rename and by_key.get(key, match) != match:
+                problems.append({"row": 0, "reason": f"«{b['title']}» nomi boshqa kitobda band — «{old['title']}» qayta nomlanmadi"})
+                rename = False
+            plan.append({"key": key, "action": "rename" if rename else "update", "id": match, "old_title": old["title"], **b})
+
+        file_lists = sorted(members, key=lambda c: list(valid_lists).index(c))
+        current = {c: {r["book_id"] for r in conn.execute("SELECT book_id FROM book_list_items WHERE list_code = %s", (c,)).fetchall()}
+                   for c in file_lists}
+        matched_ids = {p["id"] for p in plan if p["id"]}
+        summary = {
+            "rows": len(rows), "books": len(plan),
+            "new_books": sum(p["action"] == "new" for p in plan),
+            "renamed": [{"from": p["old_title"], "to": p["title"]} for p in plan if p["action"] == "rename"],
+            "matched": sum(p["action"] != "new" for p in plan),
+            "lists": [{"code": c, "contest": valid_lists[c]["contest"], "title": valid_lists[c]["title"],
+                       "books": len(members[c]),
+                       "removed": len(current[c] - matched_ids)} for c in file_lists],
+            "problems": problems[:200], "problem_count": len(problems),
+            "sample": [{"title": p["title"], "author": p["author"], "action": p["action"], "lists": p["lists"]} for p in plan[:8]],
+            "committed": False,
+        }
+        if not commit:
+            return summary
+
+        ids = {}
+        for p in plan:
+            if p["action"] == "new":
+                ids[p["key"]] = conn.execute(
+                    """INSERT INTO books (title, title_key, author, genre, aliases, in_mutolaa)
+                       VALUES (%s, %s, %s, %s, %s, %s)
+                       ON CONFLICT (title_key) DO UPDATE SET title_key = EXCLUDED.title_key RETURNING id""",
+                    (p["title"], p["key"], p["author"] or None, p["genre"] or None, p["aliases"], p["mutolaa"]),
+                ).fetchone()["id"]
+                continue
+            old = ex_by_id[p["id"]]
+            aliases = _clean_aliases([*old["aliases"], *p["aliases"], *([old["title"]] if p["action"] == "rename" else [])], p["title"])
+            conn.execute(
+                """UPDATE books SET title = %s, title_key = %s, author = COALESCE(%s, author), genre = COALESCE(%s, genre),
+                          aliases = %s, in_mutolaa = %s WHERE id = %s""",
+                (p["title"] if p["action"] == "rename" else old["title"],
+                 p["key"] if p["action"] == "rename" else old["title_key"],
+                 p["author"] or None, p["genre"] or None, aliases, p["mutolaa"] or old["in_mutolaa"], p["id"]),
+            )
+            ids[p["key"]] = p["id"]
+        for c in file_lists:
+            keep = [ids[k] for k, _ in members[c]]
+            conn.execute("DELETE FROM book_list_items WHERE list_code = %s AND NOT (book_id = ANY(%s))", (c, keep))
+            for k, pos in members[c]:
+                conn.execute(
+                    """INSERT INTO book_list_items (list_code, book_id, position) VALUES (%s, %s, %s)
+                       ON CONFLICT (list_code, book_id) DO UPDATE SET position = EXCLUDED.position""",
+                    (c, ids[k], pos),
+                )
+        audit(conn, admin, "catalog.import", "import", None,
+              {"file": re.sub(r"[^\w.\- ]", "", filename)[:100], "books": summary["books"], "new_books": summary["new_books"],
+               "renamed": len(summary["renamed"]), "lists": ", ".join(file_lists)})
+    summary["committed"] = True
+    return summary
+
+
 # ---------- Admin: foydalanuvchilar ----------
 
 class UserPatch(BaseModel):
     role: Literal["user", "admin"] | None = None
     blocked: bool | None = None
     unlock: bool | None = None  # ko'p xato urinishdan keyingi vaqtinchalik blokni olib tashlash
+    list_code: str | None = Field(default=None, max_length=20)  # toifani o'zgartirish ("" — tanlovni qayta ochish)
 
 
 USER_SELECT = """
     SELECT p.id, p.first_name, p.last_name, p.login, p.phone, p.email, p.role, p.blocked_at, p.created_at,
+           p.list_code, p.list_chosen_at,
            (p.locked_until > now()) IS TRUE AS locked,
            (SELECT count(*) FROM rounds r WHERE r.player_id = p.id AND r.finished_at IS NOT NULL) AS rounds,
            (SELECT max(score) FROM rounds r WHERE r.player_id = p.id AND r.finished_at IS NOT NULL AND r.mode = 'timed') AS best_test,
@@ -1169,6 +1497,15 @@ def admin_user_update(user_id: UUID, body: UserPatch, request: Request):
             else:
                 conn.execute("UPDATE players SET blocked_at = NULL WHERE id = %s", (user_id,))
                 audit(conn, admin, "user.unblock", "user", user_id, {"user": who})
+        if body.list_code is not None and (body.list_code or None) != u["list_code"]:
+            new = body.list_code or None
+            if new and not conn.execute("SELECT 1 FROM book_lists WHERE code = %s", (new,)).fetchone():
+                raise HTTPException(422, "Noma'lum toifa")
+            conn.execute(
+                "UPDATE players SET list_code = %s, list_chosen_at = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END WHERE id = %s",
+                (new, new, user_id),
+            )
+            audit(conn, admin, "user.list", "user", user_id, {"user": who, "list_code": [u["list_code"], new]})
         if body.unlock and u["locked"]:
             conn.execute("UPDATE players SET failed_logins = 0, locked_until = NULL WHERE id = %s", (user_id,))
             audit(conn, admin, "user.unlock", "user", user_id, {"user": who})

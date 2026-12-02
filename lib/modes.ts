@@ -19,3 +19,9 @@ export const MODES: Record<Mode, { label: string; icon: string; seconds: number;
 };
 
 export const MODE_ORDER: Mode[] = ["timed", "practice"];
+
+/** Toifa ro'yxati yorlig'i: "Yosh kitobxon · 15–19 yosh" yoki "Yosh kitobxon oila". */
+export function listLabel(l: { contest: string; title: string } | undefined | null) {
+  if (!l) return "—";
+  return l.contest === "Yosh kitobxon oila" ? l.contest : `${l.contest} · ${l.title}`;
+}
