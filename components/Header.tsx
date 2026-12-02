@@ -8,7 +8,9 @@ import Logo from "./Logo";
 
 const links = [
   { href: "/", label: "Bosh sahifa" },
-  { href: "/play", label: "O'ynash" },
+  { href: "/play", label: "Parchani toping" },
+  { href: "/testlar", label: "Testlar" },
+  { href: "/asar-xulosasi", label: "Asar xulosasi" },
   { href: "/leaderboard", label: "Reyting" },
 ];
 
