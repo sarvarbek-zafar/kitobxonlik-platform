@@ -1,9 +1,9 @@
 export type Option = { book_id: number; title: string };
 export type Item = { position: number; excerpt: string; options: Option[] };
+export type Mode = "practice" | "timed";
 export type Round = {
   round_id: string;
-  player_id: string;
-  mode: "practice" | "timed";
+  mode: Mode;
   time_limit_ms: number | null;
   items: Item[];
 };
@@ -14,39 +14,54 @@ export type AnswerResult = {
   correct_title: string;
 };
 export type LeaderRow = { display_name: string; best_score: number; rounds_played: number };
+export type Player = { id: string; first_name: string; last_name: string; phone: string; email: string };
+export type CodeSent = { sent: boolean; email: string; dev_code?: string };
+export type Stats = {
+  summary: { rounds: number; correct: number; total: number; best_timed: number };
+  recent: { mode: Mode; score: number; total: number; finished_at: string }[];
+};
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
+
+function detail(d: unknown, status: number): string {
+  const v = (d as { detail?: unknown })?.detail;
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) return "Ma'lumotlar to'liq yoki to'g'ri kiritilmagan";
+  return `Xatolik yuz berdi (${status})`;
+}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/py${path}`, {
+    credentials: "same-origin",
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.detail ?? `Xatolik (${res.status})`);
+  if (!res.ok) throw new ApiError(detail(data, res.status), res.status);
   return data as T;
 }
 
-export const api = {
-  createRound: (body: { display_name: string; player_id?: string | null; mode: Round["mode"] }) =>
-    call<Round>("/rounds", { method: "POST", body: JSON.stringify(body) }),
-  answer: (roundId: string, body: { position: number; book_id: number; time_ms: number }) =>
-    call<AnswerResult>(`/rounds/${roundId}/answer`, { method: "POST", body: JSON.stringify(body) }),
-  finish: (roundId: string) =>
-    call<{ score: number; total: number; mode: string }>(`/rounds/${roundId}/finish`, { method: "POST" }),
-  leaderboard: (mode: Round["mode"]) => call<{ rows: LeaderRow[] }>(`/leaderboard?mode=${mode}`),
-};
+const post = (body?: unknown): RequestInit => ({
+  method: "POST",
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
 
-// Brauzerda saqlanadigan o'yinchi ma'lumotlari (login qo'shilguncha)
-const KEY = "kitobxon.player";
-export function loadPlayer(): { id: string | null; name: string } {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { id: v.id ?? null, name: v.name ?? "" };
-  } catch {
-    return { id: null, name: "" };
-  }
-}
-export function savePlayer(id: string | null, name: string) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify({ id, name }));
-  } catch {}
-}
+export const api = {
+  me: () => call<{ player: Player | null }>("/auth/me"),
+  register: (b: { first_name: string; last_name: string; phone: string; email: string }) =>
+    call<CodeSent>("/auth/register", post(b)),
+  requestCode: (email: string) => call<CodeSent>("/auth/request-code", post({ email })),
+  verify: (email: string, code: string) => call<{ player: Player }>("/auth/verify", post({ email, code })),
+  logout: () => call<{ ok: boolean }>("/auth/logout", post()),
+  stats: () => call<Stats>("/me/stats"),
+
+  createRound: (mode: Mode) => call<Round>("/rounds", post({ mode })),
+  answer: (roundId: string, b: { position: number; book_id: number; time_ms: number }) =>
+    call<AnswerResult>(`/rounds/${roundId}/answer`, post(b)),
+  finish: (roundId: string) => call<{ score: number; total: number; mode: Mode }>(`/rounds/${roundId}/finish`, post()),
+  leaderboard: (mode: Mode) => call<{ rows: LeaderRow[] }>(`/leaderboard?mode=${mode}`),
+};

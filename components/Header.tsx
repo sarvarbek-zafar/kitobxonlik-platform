@@ -1,0 +1,69 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
+import { useAuth } from "./AuthProvider";
+import Logo from "./Logo";
+
+const links = [
+  { href: "/", label: "Bosh sahifa" },
+  { href: "/play", label: "O'ynash" },
+  { href: "/leaderboard", label: "Reyting" },
+];
+
+export default function Header() {
+  const path = usePathname();
+  const router = useRouter();
+  const { player, loading, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+
+  return (
+    <header className="site-header">
+      <div className="container header-inner">
+        <Link href="/" className="brand" onClick={() => setOpen(false)}>
+          <Logo /> <span>Kitobxon</span>
+        </Link>
+        <button className="menu-btn" aria-label="Menyu" onClick={() => setOpen(!open)}>
+          <span /><span /><span />
+        </button>
+        <nav className={open ? "nav open" : "nav"}>
+          {links.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className={path === l.href ? "nav-link active" : "nav-link"}
+              onClick={() => setOpen(false)}
+            >
+              {l.label}
+            </Link>
+          ))}
+          <div className="nav-auth">
+            {loading ? null : player ? (
+              <>
+                <Link href="/profil" className="user-chip" onClick={() => setOpen(false)}>
+                  <span className="avatar">{player.first_name[0]}{player.last_name[0]}</span>
+                  {player.first_name}
+                </Link>
+                <button
+                  className="btn ghost sm"
+                  onClick={async () => {
+                    await logout();
+                    setOpen(false);
+                    router.push("/");
+                  }}
+                >
+                  Chiqish
+                </button>
+              </>
+            ) : (
+              <Link href="/kirish" className="btn primary sm" onClick={() => setOpen(false)}>
+                Kirish
+              </Link>
+            )}
+          </div>
+        </nav>
+      </div>
+    </header>
+  );
+}
