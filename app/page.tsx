@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
+import { ListChooserModal } from "@/components/ListGate";
 import HeroSlides from "@/components/HeroSlides";
 
 const steps = [
@@ -28,6 +30,13 @@ const steps = [
 export default function Home() {
   const { player } = useAuth();
   const go = (path: string) => (player ? path : `/kirish?next=${encodeURIComponent(path)}`);
+  const needsList = !!player && !player.list_code;
+  const [chooser, setChooser] = useState(false);
+
+  // Toifasi tanlanmagan foydalanuvchiga bosh sahifada bir martalik tanlov oynasi ochiladi
+  useEffect(() => {
+    setChooser(needsList);
+  }, [needsList]);
 
   return (
     <>
@@ -40,7 +49,11 @@ export default function Home() {
             Kitobxonlik tanlovi platformasi. O&apos;qigan kitoblaringiz bo&apos;yicha bilimingizni sinang!
           </p>
           <div className="row center-row">
-            <Link href={go("/play")} className="btn lime lg">Bilimingizni sinash</Link>
+            {needsList ? (
+              <button className="btn lime lg" onClick={() => setChooser(true)}>Toifangizni tanlang</button>
+            ) : (
+              <Link href={go("/play")} className="btn lime lg">Bilimingizni sinash</Link>
+            )}
             {player && <span className="hero-hello">Xush kelibsiz, {player.first_name}!</span>}
           </div>
         </div>
@@ -109,6 +122,7 @@ export default function Home() {
         </div>
       </div>
       </section>
+      {chooser && needsList && <ListChooserModal onClose={() => setChooser(false)} />}
     </>
   );
 }

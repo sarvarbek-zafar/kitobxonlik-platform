@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, type BookList } from "@/lib/api";
 import { listLabel } from "@/lib/modes";
@@ -37,52 +38,82 @@ export function ListPicker({ value, onChange, lists }: { value: string; onChange
   );
 }
 
-/**
- * Toifasi tanlanmagan foydalanuvchiga (eski akkauntlar) bir martalik tanlov oynasini ko'rsatadi,
- * tanlangan bo'lsa — ichidagi sahifani.
- */
-export default function ListGate({ children }: { children: React.ReactNode }) {
-  const { player, setPlayer } = useAuth();
+/** Bir martalik toifa tanlash paneli (bosh sahifadagi oynada ko'rsatiladi). */
+export function ListChooser({ onDone, onLater }: { onDone?: () => void; onLater?: () => void }) {
+  const { setPlayer } = useAuth();
   const lists = useLists();
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!player || player.list_code) return <>{children}</>;
-
   const chosen = lists?.find((l) => l.code === choice);
+
   return (
-    <section className="section narrow">
-      <div className="panel">
-        <span className="eyebrow">Bir martalik tanlov</span>
-        <h1 className="page-title">Tanlov va toifangizni tanlang</h1>
-        <p className="muted">
-          Mashq, kitoblar ro&apos;yxati va reyting tanlagan toifangiz bo&apos;yicha ishlaydi. Toifani faqat <b>bir marta</b> tanlaysiz —
-          keyin o&apos;zgartirish uchun admin bilan bog&apos;lanish kerak bo&apos;ladi.
-        </p>
-        <ListPicker value={choice} onChange={setChoice} lists={lists} />
-        {error && <p className="error">{error}</p>}
-        <div className="row">
-          <button
-            className="btn primary"
-            disabled={!choice || busy}
-            onClick={async () => {
-              if (!chosen || !confirm(`Toifa: ${listLabel(chosen)}.\nKeyin o'zgartirib bo'lmaydi (faqat admin orqali). Tasdiqlaysizmi?`)) return;
-              setBusy(true);
-              setError(null);
-              try {
-                setPlayer((await api.chooseList(choice)).player);
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            Tasdiqlash
-          </button>
-        </div>
+    <>
+      <span className="eyebrow">Bir martalik tanlov</span>
+      <h2 className="page-title" id="toifa-title">Tanlov va toifangizni tanlang</h2>
+      <p className="muted">
+        Mashq, kitoblar ro&apos;yxati va reyting tanlagan toifangiz bo&apos;yicha ishlaydi. Toifani faqat <b>bir marta</b> tanlaysiz —
+        keyin o&apos;zgartirish uchun admin bilan bog&apos;lanish kerak bo&apos;ladi.
+      </p>
+      <ListPicker value={choice} onChange={setChoice} lists={lists} />
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button
+          className="btn primary"
+          disabled={!choice || busy}
+          onClick={async () => {
+            if (!chosen || !confirm(`Toifa: ${listLabel(chosen)}.\nKeyin o'zgartirib bo'lmaydi (faqat admin orqali). Tasdiqlaysizmi?`)) return;
+            setBusy(true);
+            setError(null);
+            try {
+              setPlayer((await api.chooseList(choice)).player);
+              onDone?.();
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Tasdiqlash
+        </button>
+        {onLater && (
+          <button className="btn ghost" onClick={onLater}>Keyinroq</button>
+        )}
       </div>
-    </section>
+    </>
   );
+}
+
+/** Bosh sahifadagi oyna: toifasi tanlanmagan foydalanuvchiga ochiladi. */
+export function ListChooserModal({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="panel modal" role="dialog" aria-modal="true" aria-labelledby="toifa-title">
+        <ListChooser onDone={onClose} onLater={onClose} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Toifa tanlanmagan bo'lsa, sahifa o'rniga bosh sahifaga yo'naltiradi (tanlov o'sha yerda).
+ * Tanlangan bo'lsa — ichidagi sahifani ko'rsatadi.
+ */
+export default function ListGate({ children }: { children: React.ReactNode }) {
+  const { player } = useAuth();
+  const router = useRouter();
+  const needs = !!player && !player.list_code;
+
+  useEffect(() => {
+    if (needs) router.replace("/?toifa=1");
+  }, [needs, router]);
+
+  if (needs) return <div className="panel center muted">Avval bosh sahifada toifangizni tanlang…</div>;
+  return <>{children}</>;
 }

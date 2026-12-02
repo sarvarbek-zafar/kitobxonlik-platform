@@ -127,8 +127,17 @@ function Profile() {
           <h1>{player.first_name} {player.last_name}</h1>
           <p className="muted small">@{player.login} · {player.email} · {player.phone}</p>
           <p className="small">
-            Toifa: <b>{player.list_code ? listLabel(lists?.find((l) => l.code === player.list_code)) : "tanlanmagan"}</b>{" "}
-            <span className="muted">· o&apos;zgartirish uchun admin bilan bog&apos;laning ·</span>{" "}
+            Toifa:{" "}
+            {player.list_code ? (
+              <>
+                <b>{listLabel(lists?.find((l) => l.code === player.list_code))}</b>{" "}
+                <span className="muted">· o&apos;zgartirish uchun admin bilan bog&apos;laning ·</span>{" "}
+              </>
+            ) : (
+              <>
+                <b>tanlanmagan</b> — <Link href="/" className="link">bosh sahifada tanlang</Link> ·{" "}
+              </>
+            )}
             <Link href="/kitoblar" className="link">kitoblar ro&apos;yxati</Link>
           </p>
         </div>

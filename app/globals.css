@@ -438,3 +438,13 @@ input[type="file"] { padding: 10px; }
 .check-row { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 0; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: .9rem; cursor: pointer; }
 .check input { width: auto; accent-color: var(--lime); }
+
+/* Bosh sahifadagi toifa tanlash oynasi */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px;
+  background: rgba(6, 14, 10, .72); backdrop-filter: blur(4px);
+}
+.modal { width: min(680px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.modal .page-title { margin: 0; font-size: clamp(1.4rem, 3vw, 2rem); }
+.modal .list-picker { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 480px) { .modal .list-picker { grid-template-columns: 1fr; } }
