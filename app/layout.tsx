@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Lora, Onest } from "next/font/google";
 import { AuthProvider } from "@/components/AuthProvider";
 import Header from "@/components/Header";
+import PageBackdrop from "@/components/PageBackdrop";
 import "./globals.css";
 
 const sans = Onest({ subsets: ["latin", "cyrillic"], variable: "--font-sans" });
@@ -17,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="uz" className={`${sans.variable} ${serif.variable}`}>
       <body>
         <AuthProvider>
+          <PageBackdrop />
           <Header />
           <main className="main">{children}</main>
           <footer className="site-footer">
