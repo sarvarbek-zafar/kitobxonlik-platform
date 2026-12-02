@@ -75,15 +75,15 @@ export default function Home() {
         <h2 className="display">O&apos;yin rejimlari</h2>
         <div className="modes">
           <div className="num-list">
-            <Link href={go("/play?mode=practice")} className="num-item">
+            <Link href={go("/play?mode=timed")} className="num-item">
               <span className="num-thumb" style={{ backgroundImage: "url(/images/tepalik-uylar-sm.webp)" }} />
               <span className="num">01.</span>
-              <span><b>Mashq</b><small>Vaqt cheklovisiz, o&apos;rganish uchun</small></span>
+              <span><b>Mashq · Test</b><small>4 ta variant, har parchaga 30 soniya</small></span>
             </Link>
-            <Link href={go("/play?mode=timed")} className="num-item">
+            <Link href={go("/play?mode=practice")} className="num-item">
               <span className="num-thumb" style={{ backgroundImage: "url(/images/kuz-orman-sm.webp)" }} />
               <span className="num">02.</span>
-              <span><b>Vaqtli raund</b><small>10 savol × 30 soniya, reytingga yoziladi</small></span>
+              <span><b>Mashq · Yozma javob</b><small>Asar nomini o&apos;zingiz yozasiz, 75 soniya</small></span>
             </Link>
             <Link href="/leaderboard" className="num-item">
               <span className="num-thumb" style={{ backgroundImage: "url(/images/bugdoy-sm.webp)" }} />

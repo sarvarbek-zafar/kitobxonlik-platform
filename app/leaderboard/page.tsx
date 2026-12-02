@@ -20,8 +20,8 @@ export default function Leaderboard() {
     <section className="section narrow">
       <h1 className="page-title">Reyting</h1>
       <div className="tabs inline" role="tablist">
-        <button role="tab" aria-selected={mode === "timed"} className={mode === "timed" ? "tab active" : "tab"} onClick={() => setMode("timed")}>Vaqtli raund</button>
-        <button role="tab" aria-selected={mode === "practice"} className={mode === "practice" ? "tab active" : "tab"} onClick={() => setMode("practice")}>Mashq</button>
+        <button role="tab" aria-selected={mode === "timed"} className={mode === "timed" ? "tab active" : "tab"} onClick={() => setMode("timed")}>Test</button>
+        <button role="tab" aria-selected={mode === "practice"} className={mode === "practice" ? "tab active" : "tab"} onClick={() => setMode("practice")}>Yozma javob</button>
       </div>
       <div className="panel">
         {error && <p className="error">{error}</p>}

@@ -1,0 +1,21 @@
+import type { Mode } from "./api";
+
+/** Javob berish usullari. Ichki nomlar (timed / practice) bazada saqlanadi, shuning uchun o'zgartirilmaydi. */
+export const TASK_TITLE = "Berilgan parcha qaysi asardan ekanligini toping";
+
+export const MODES: Record<Mode, { label: string; icon: string; seconds: number; desc: string }> = {
+  timed: {
+    label: "Test",
+    icon: "☑️",
+    seconds: 30,
+    desc: "4 ta variantdan to'g'risini tanlaysiz. Har parchaga 30 soniya.",
+  },
+  practice: {
+    label: "Yozma javob",
+    icon: "✍️",
+    seconds: 75,
+    desc: "Variantlar berilmaydi: asar nomini o'zingiz yozasiz. Har parchaga 75 soniya. Chala nom, katta-kichik harf va kichik imlo xatolari hisobga olinadi.",
+  },
+};
+
+export const MODE_ORDER: Mode[] = ["timed", "practice"];

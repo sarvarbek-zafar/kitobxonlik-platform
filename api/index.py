@@ -22,7 +22,8 @@ from pydantic import BaseModel, Field
 
 ROUND_SIZE = 10
 OPTIONS_PER_QUESTION = 4
-TIMED_LIMIT_MS = 30_000  # vaqtli raundda bitta savolga 30 soniya
+TIMED_LIMIT_MS = 30_000     # vaqtli raundda bitta savolga 30 soniya
+PRACTICE_LIMIT_MS = 75_000  # mashqda bitta parchaga 75 soniya (javob yozib kiritiladi)
 
 SESSION_COOKIE = "kx_session"
 SESSION_DAYS = 30
@@ -75,7 +76,8 @@ class RoundIn(BaseModel):
 
 class AnswerIn(BaseModel):
     position: int = Field(ge=0)
-    book_id: int
+    book_id: int | None = None                           # vaqtli raund: tanlangan variant
+    text: str | None = Field(default=None, max_length=200)  # mashq: yozilgan asar nomi
     time_ms: int | None = Field(default=None, ge=0)
 
 
@@ -312,6 +314,104 @@ def my_stats(request: Request):
     return {"summary": summary, "recent": recent}
 
 
+# ---------- Asar nomini tekshirish (mashq) ----------
+# 1) Normallashtirish (regex): katta-kichik harf, o‘/oʻ/o'/o` apostroflari, tirnoq va tinish belgilari,
+#    ortiqcha bo'shliqlar, kirill yozuvi (lotinga o'giriladi).
+# 2) Harf xatolari: Levenshtein masofasi (bitta harf tushib qolgan/ortiqcha/almashgan).
+# 3) Chala yozilgan nom: so'zlar tartib bilan nomning so'zlariga (yoki ularning boshiga) mos kelsa.
+# Javob boshqa asarga ham bir xil darajada mos kelsa, qabul qilinmaydi (noaniq).
+
+_CYR = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j", "з": "z", "и": "i",
+    "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t",
+    "у": "u", "ф": "f", "х": "x", "ц": "s", "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "",
+    "э": "e", "ю": "yu", "я": "ya", "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h",
+}
+_APOS_RE = re.compile(r"[‘’ʻʼ`´'′]")  # ‘ ’ ʻ ʼ ` ´ ' ′
+_PARENS_RE = re.compile(r"\([^)]*\)")
+_NONALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def norm_title(s: str) -> str:
+    s = "".join(_CYR.get(ch, ch) for ch in s.lower())
+    s = _APOS_RE.sub("", s)                 # o‘zbek -> ozbek (ikkala tomonda bir xil)
+    return _NONALNUM_RE.sub(" ", s).strip()  # tirnoq, vergul, «…», tire -> bo'shliq
+
+
+def _lev(a: str, b: str, cap: int) -> int:
+    """Levenshtein masofasi; cap dan oshsa cap+1 qaytaradi (tezlik uchun)."""
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        for j, cb in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+        if min(cur) > cap:
+            return cap + 1
+        prev = cur
+    return prev[-1]
+
+
+def _tol(n: int) -> int:
+    """Uzunlikka qarab ruxsat etilgan harf xatolari soni."""
+    return 0 if n <= 3 else 1 if n <= 8 else 2 if n <= 18 else 3
+
+
+def _word_ok(aw: str, tw: str) -> bool:
+    if aw == tw or _lev(aw, tw, _tol(len(tw))) <= _tol(len(tw)):
+        return True
+    if len(aw) >= 3 and len(aw) < len(tw):  # so'zning boshi yozilgan: "temirchi" ~ "temirchining"
+        head = tw[: len(aw)]
+        return aw == head or (len(aw) >= 5 and _lev(aw, head, 1) <= 1)
+    return False
+
+
+def title_match(answer: str, title: str) -> tuple[int, float]:
+    """(daraja, aniqlik): 3 — aynan, 2 — harf xatosi bilan, 1 — chala, 0 — mos emas."""
+    best = (0, 0.0)
+    a = norm_title(answer)
+    if len(a.replace(" ", "")) < 3:
+        return best
+    variants = {norm_title(title), norm_title(_PARENS_RE.sub(" ", title))} - {""}
+    for t in variants:
+        if a == t:
+            return (3, 1.0)
+        a_ns, t_ns = a.replace(" ", ""), t.replace(" ", "")
+        d = _lev(a_ns, t_ns, _tol(len(t_ns)))
+        if d <= _tol(len(t_ns)):
+            best = max(best, (2, 1 - d / max(len(t_ns), 1)))
+            continue
+        # chala: javobdagi har bir so'z nomdagi so'zlarga tartib bilan mos kelishi kerak
+        aw, tw, j = a.split(), t.split(), 0
+        for w in aw:
+            while j < len(tw) and not _word_ok(w, tw[j]):
+                j += 1
+            if j == len(tw):
+                break
+            j += 1
+        else:
+            coverage = len(a_ns) / max(len(t_ns), 1)
+            # 0.3: "Sohil" -> "Sohil yaqin, yaqin…" (5/15) kabi birinchi so'z bilan berilgan javob ham o'tadi
+            if len(a_ns) >= 4 and coverage >= 0.3:
+                best = max(best, (1, min(coverage, 1.0)))
+    return best
+
+
+def judge_answer(answer: str, correct_id: int, books: dict[int, str]) -> tuple[bool, str]:
+    """Javobni barcha asarlar bilan solishtiradi. Qaytaradi: (to'g'rimi, holat)."""
+    scores = {bid: title_match(answer, t) for bid, t in books.items()}
+    mine = scores.get(correct_id, (0, 0.0))
+    if mine[0] == 0:
+        return False, "wrong"
+    rivals = [s for bid, s in scores.items() if bid != correct_id]
+    if any(s > mine for s in rivals):
+        return False, "wrong"          # boshqa asarga ko'proq mos keladi
+    if any(s[0] == mine[0] and (s[0] == 1 or s == mine) for s in rivals):
+        return False, "ambiguous"      # bir nechta asarga bir xil mos keladi
+    return True, {3: "exact", 2: "typo", 1: "partial"}[mine[0]]
+
+
 # ---------- O'yin ----------
 
 @app.post("/api/py/rounds")
@@ -342,9 +442,12 @@ def create_round(body: RoundIn, request: Request):
         items = []
         all_ids = list(titles)
         for pos, q in enumerate(qs):
-            distractors = random.sample([i for i in all_ids if i != q["book_id"]], OPTIONS_PER_QUESTION - 1)
-            options = distractors + [q["book_id"]]
-            random.shuffle(options)
+            if body.mode == "practice":
+                options = []  # mashqda variantlar yo'q: javob yozib kiritiladi
+            else:
+                distractors = random.sample([i for i in all_ids if i != q["book_id"]], OPTIONS_PER_QUESTION - 1)
+                options = distractors + [q["book_id"]]
+                random.shuffle(options)
             conn.execute(
                 """INSERT INTO round_items (round_id, position, question_id, options, correct)
                    VALUES (%s, %s, %s, %s, %s)""",
@@ -359,7 +462,7 @@ def create_round(body: RoundIn, request: Request):
     return {
         "round_id": round_id,
         "mode": body.mode,
-        "time_limit_ms": TIMED_LIMIT_MS if body.mode == "timed" else None,
+        "time_limit_ms": TIMED_LIMIT_MS if body.mode == "timed" else PRACTICE_LIMIT_MS,
         "items": items,
     }
 
@@ -369,7 +472,7 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
     with db() as conn:
         player = current_player(request, conn)
         item = conn.execute(
-            """SELECT ri.options, ri.correct, ri.chosen, r.mode, r.finished_at, b.title AS correct_title
+            """SELECT ri.options, ri.correct, ri.answered_at, r.mode, r.finished_at, b.title AS correct_title
                FROM round_items ri
                JOIN rounds r ON r.id = ri.round_id
                JOIN books b ON b.id = ri.correct
@@ -378,17 +481,29 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
         ).fetchone()
         if not item:
             raise HTTPException(404, "Savol topilmadi")
-        if item["finished_at"] or item["chosen"] is not None:
+        if item["finished_at"] or item["answered_at"] is not None:
             raise HTTPException(409, "Bu savolga allaqachon javob berilgan")
-        if body.book_id not in item["options"]:
-            raise HTTPException(400, "Noto'g'ri variant")
 
-        late = item["mode"] == "timed" and (body.time_ms is None or body.time_ms > TIMED_LIMIT_MS)
-        is_correct = body.book_id == item["correct"] and not late
+        limit = TIMED_LIMIT_MS if item["mode"] == "timed" else PRACTICE_LIMIT_MS
+        late = body.time_ms is None or body.time_ms > limit
+        match = None
+        if item["mode"] == "timed":
+            if body.book_id is None or body.book_id not in item["options"]:
+                raise HTTPException(400, "Noto'g'ri variant")
+            chosen = body.book_id
+            is_correct = chosen == item["correct"] and not late
+        else:
+            text = (body.text or "").strip()
+            books = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM books").fetchall()}
+            ok, match = judge_answer(text, item["correct"], books) if text else (False, "empty")
+            # chosen: javob mos kelgan asar (to'g'ri bo'lsa — to'g'ri asar), aks holda NULL
+            chosen = item["correct"] if ok else None
+            is_correct = ok and not late
+
         conn.execute(
             """UPDATE round_items SET chosen = %s, is_correct = %s, time_ms = %s, answered_at = now()
                WHERE round_id = %s AND position = %s""",
-            (body.book_id, is_correct, body.time_ms, round_id, body.position),
+            (chosen, is_correct, body.time_ms, round_id, body.position),
         )
         if is_correct:
             conn.execute("UPDATE rounds SET score = score + 1 WHERE id = %s", (round_id,))
@@ -396,6 +511,7 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
     return {
         "is_correct": is_correct,
         "late": late,
+        "match": match,  # mashqda: exact | typo | partial | ambiguous | wrong | empty
         "correct_book_id": item["correct"],
         "correct_title": item["correct_title"],
     }

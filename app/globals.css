@@ -235,7 +235,14 @@ input:focus { outline: 2px solid var(--lime); outline-offset: 1px; border-color:
 .timer-bar { height: 100%; background: linear-gradient(90deg, #3f93c2, #8cc4d8); transition: width .2s linear; }
 .timer span { position: absolute; inset: 0; display: grid; place-items: center; font-size: .85rem; font-weight: 700; }
 .timer.danger .timer-bar { background: linear-gradient(90deg, #c2412f, #ff8a73); }
-.question-label { font-weight: 600; color: var(--muted); }
+.mode-chip { display: inline-block; margin-right: 8px; padding: 2px 10px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-border); font-size: .82rem; font-weight: 600; color: var(--text); }
+.mode-time { font-weight: 700; font-size: .9rem; }
+.task-title { font-size: 1.15rem; font-weight: 700; line-height: 1.35; }
+.answer-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.answer-form .field { flex: 1 1 260px; }
+.answer-form .btn { flex: none; }
+input.answer-ok { border-color: var(--lime); background: var(--ok-soft); }
+input.answer-bad { border-color: var(--bad); background: var(--bad-soft); }
 .options { display: grid; gap: 10px; grid-template-columns: 1fr; }
 @media (min-width: 600px) { .options { grid-template-columns: 1fr 1fr; } }
 .option {

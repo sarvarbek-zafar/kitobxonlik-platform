@@ -3,12 +3,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, type AnswerResult, type Mode, type Round } from "@/lib/api";
+import { MODES, TASK_TITLE } from "@/lib/modes";
+
+function feedbackText(r: AnswerResult & { chosen: number | null; typed?: string }): string {
+  const title = `«${r.correct_title}»`;
+  if (r.late && !r.is_correct) return `⏱ Vaqt tugadi. To'g'ri javob: ${title}`;
+  if (r.is_correct) {
+    if (r.match === "typo") return `✓ To'g'ri! (kichik xato bor) To'liq nomi: ${title}`;
+    if (r.match === "partial") return `✓ To'g'ri! To'liq nomi: ${title}`;
+    return "✓ To'g'ri!";
+  }
+  if (r.match === "ambiguous") return `✗ Javobingiz bir nechta asarga mos keladi. To'g'ri javob: ${title}`;
+  if (r.match === "empty") return `✗ Javob yozilmadi. To'g'ri javob: ${title}`;
+  return `✗ Noto'g'ri. To'g'ri javob: ${title}`;
+}
 
 export default function Game({ mode }: { mode: Mode }) {
   const [round, setRound] = useState<Round | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pos, setPos] = useState(0);
-  const [result, setResult] = useState<(AnswerResult & { chosen: number | null }) | null>(null);
+  const [result, setResult] = useState<(AnswerResult & { chosen: number | null; typed?: string }) | null>(null);
+  const [typed, setTyped] = useState("");
   const [score, setScore] = useState(0);
   const [done, setDone] = useState(false);
   const [left, setLeft] = useState<number | null>(null);
@@ -23,6 +38,7 @@ export default function Game({ mode }: { mode: Mode }) {
     setScore(0);
     setDone(false);
     setResult(null);
+    setTyped("");
     setError(null);
     api
       .createRound(mode)
@@ -37,19 +53,29 @@ export default function Game({ mode }: { mode: Mode }) {
     };
   }, [mode, attempt]);
 
+  const typedRef = useRef("");
+  typedRef.current = typed;
+
+  // bookId === null — vaqt tugadi. Mashqda yozilgan matn, vaqtli raundda variant yuboriladi.
   const choose = useCallback(
     async (bookId: number | null) => {
       if (!round || result || sending.current) return;
       sending.current = true;
       const item = round.items[pos];
+      const timeout = bookId === null;
+      const time_ms = timeout ? (round.time_limit_ms ?? 0) + 1 : Date.now() - startedAt.current;
+      const text = typedRef.current.trim();
       try {
-        // Vaqt tugasa, birinchi variant yuboriladi; server uni kechikkan deb hisoblaydi.
-        const r = await api.answer(round.round_id, {
-          position: item.position,
-          book_id: bookId ?? item.options[0].book_id,
-          time_ms: bookId === null ? (round.time_limit_ms ?? 0) + 1 : Date.now() - startedAt.current,
-        });
-        setResult({ ...r, chosen: bookId });
+        const r =
+          round.mode === "practice"
+            ? await api.answer(round.round_id, { position: item.position, text, time_ms })
+            : await api.answer(round.round_id, {
+                position: item.position,
+                // Vaqt tugasa, birinchi variant yuboriladi; server uni kechikkan deb hisoblaydi.
+                book_id: bookId ?? item.options[0].book_id,
+                time_ms,
+              });
+        setResult({ ...r, chosen: bookId, typed: text });
         if (r.is_correct) setScore((s) => s + 1);
       } catch (e) {
         setError((e as Error).message);
@@ -88,6 +114,7 @@ export default function Game({ mode }: { mode: Mode }) {
     }
     setPos(pos + 1);
     setResult(null);
+    setTyped("");
     startedAt.current = Date.now();
   }
 
@@ -107,13 +134,14 @@ export default function Game({ mode }: { mode: Mode }) {
     const msg = pct >= 80 ? "Ajoyib! Siz haqiqiy kitobxonsiz." : pct >= 50 ? "Yaxshi natija!" : "Ko'proq o'qing, keyingi safar albatta!";
     return (
       <div className="panel center game result">
-        <span className="eyebrow">{mode === "timed" ? "Vaqtli raund" : "Mashq"} yakunlandi</span>
+        <span className="eyebrow">Mashq · {MODES[mode].label} yakunlandi</span>
         <div className="score-ring" style={{ ["--p" as string]: `${pct}%` }}>
           <span>{score}<small>/{total}</small></span>
         </div>
         <h2>{msg}</h2>
         <div className="row center-row">
           <button className="btn primary" onClick={() => setAttempt((a) => a + 1)}>Yana o&apos;ynash</button>
+          <Link href="/play" className="btn ghost">Usulni almashtirish</Link>
           <Link href="/leaderboard" className="btn ghost">Reyting</Link>
           <Link href="/profil" className="btn ghost">Natijalarim</Link>
         </div>
@@ -127,18 +155,50 @@ export default function Game({ mode }: { mode: Mode }) {
   return (
     <div className="panel game">
       <div className="game-top">
-        <span className="muted">Savol <b>{pos + 1}</b> / {total}</span>
+        <span className="muted">
+          <span className="mode-chip">{MODES[round.mode].icon} {MODES[round.mode].label}</span> Savol <b>{pos + 1}</b> / {total}
+        </span>
         <span className="score-pill">Ball: {score}</span>
       </div>
       <div className="progress"><div style={{ width: `${((pos + (result ? 1 : 0)) / total) * 100}%` }} /></div>
       {timePct !== null && (
-        <div className={`timer ${left! <= 5000 ? "danger" : ""}`}>
+        <div className={`timer ${left! <= (round.mode === "practice" ? 10000 : 5000) ? "danger" : ""}`}>
           <div className="timer-bar" style={{ width: `${timePct}%` }} />
           <span>{Math.ceil(left! / 1000)} s</span>
         </div>
       )}
-      <p className="question-label">Bu parcha qaysi kitobdan?</p>
+      <h2 className="task-title">{TASK_TITLE}</h2>
       <blockquote className="excerpt">{item.excerpt}</blockquote>
+      {round.mode === "practice" ? (
+        <form
+          className="answer-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (typed.trim()) choose(0);
+          }}
+        >
+          <label className="field">
+            Asar nomi
+            <input
+              value={result ? (result.typed ?? "") : typed}
+              onChange={(e) => setTyped(e.target.value)}
+              disabled={!!result}
+              placeholder="Asar nomini yozing…"
+              maxLength={200}
+              autoComplete="off"
+              autoCapitalize="sentences"
+              spellCheck={false}
+              autoFocus
+              className={result ? (result.is_correct ? "answer-ok" : "answer-bad") : ""}
+            />
+          </label>
+          {!result && (
+            <button className="btn primary" disabled={!typed.trim()}>
+              Tekshirish
+            </button>
+          )}
+        </form>
+      ) : (
       <div className="options">
         {item.options.map((o, i) => {
           let cls = "option";
@@ -155,15 +215,10 @@ export default function Game({ mode }: { mode: Mode }) {
           );
         })}
       </div>
+      )}
       {result && (
         <div className={`feedback ${result.is_correct ? "ok" : "bad"}`}>
-          <span>
-            {result.is_correct
-              ? "✓ To'g'ri!"
-              : result.late
-                ? `⏱ Vaqt tugadi. To'g'ri javob: ${result.correct_title}`
-                : `✗ Noto'g'ri. To'g'ri javob: ${result.correct_title}`}
-          </span>
+          <span>{feedbackText(result)}</span>
           <button className="btn primary" onClick={next} autoFocus>
             {pos + 1 >= total ? "Natijani ko'rish" : "Keyingisi →"}
           </button>

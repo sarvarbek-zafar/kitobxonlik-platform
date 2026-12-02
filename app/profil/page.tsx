@@ -91,7 +91,7 @@ function Profile() {
       <div className="grid-3 stats">
         <div className="panel stat"><span className="stat-n">{s?.rounds ?? "–"}</span><span className="muted">Raundlar</span></div>
         <div className="panel stat"><span className="stat-n">{s ? `${acc}%` : "–"}</span><span className="muted">Aniqlik</span></div>
-        <div className="panel stat"><span className="stat-n">{s?.best_timed ?? "–"}</span><span className="muted">Eng yaxshi (vaqtli)</span></div>
+        <div className="panel stat"><span className="stat-n">{s?.best_timed ?? "–"}</span><span className="muted">Eng yaxshi (test)</span></div>
       </div>
 
       <div className="panel">
@@ -106,7 +106,7 @@ function Profile() {
               {stats.recent.map((r, i) => (
                 <tr key={i}>
                   <td>{new Date(r.finished_at).toLocaleString("uz-UZ", { dateStyle: "short", timeStyle: "short" })}</td>
-                  <td>{r.mode === "timed" ? "Vaqtli" : "Mashq"}</td>
+                  <td>{r.mode === "timed" ? "Test" : "Yozma javob"}</td>
                   <td><b>{r.score}</b> / {r.total}</td>
                 </tr>
               ))}

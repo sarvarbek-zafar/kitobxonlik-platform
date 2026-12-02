@@ -7,9 +7,11 @@ export type Round = {
   time_limit_ms: number | null;
   items: Item[];
 };
+export type MatchKind = "exact" | "typo" | "partial" | "ambiguous" | "wrong" | "empty";
 export type AnswerResult = {
   is_correct: boolean;
   late: boolean;
+  match: MatchKind | null;
   correct_book_id: number;
   correct_title: string;
 };
@@ -60,7 +62,7 @@ export const api = {
   stats: () => call<Stats>("/me/stats"),
 
   createRound: (mode: Mode) => call<Round>("/rounds", post({ mode })),
-  answer: (roundId: string, b: { position: number; book_id: number; time_ms: number }) =>
+  answer: (roundId: string, b: { position: number; book_id?: number; text?: string; time_ms: number }) =>
     call<AnswerResult>(`/rounds/${roundId}/answer`, post(b)),
   finish: (roundId: string) => call<{ score: number; total: number; mode: Mode }>(`/rounds/${roundId}/finish`, post()),
   leaderboard: (mode: Mode) => call<{ rows: LeaderRow[] }>(`/leaderboard?mode=${mode}`),
