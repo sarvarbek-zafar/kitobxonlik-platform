@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Inter, Lora } from "next/font/google";
+import { Lora, Onest } from "next/font/google";
 import { AuthProvider } from "@/components/AuthProvider";
 import Header from "@/components/Header";
 import "./globals.css";
 
-const sans = Inter({ subsets: ["latin", "cyrillic"], variable: "--font-sans" });
+const sans = Onest({ subsets: ["latin", "cyrillic"], variable: "--font-sans" });
 const serif = Lora({ subsets: ["latin", "cyrillic"], variable: "--font-serif" });
 
 export const metadata: Metadata = {
@@ -18,9 +18,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <AuthProvider>
           <Header />
-          <main className="container main">{children}</main>
+          <main className="main">{children}</main>
           <footer className="site-footer">
-            <div className="container">© {new Date().getFullYear()} Kitobxon · Kitob o&apos;qing, bilimingizni sinang</div>
+            <div className="container row between">
+              <span>© {new Date().getFullYear()} Kitobxon</span>
+              <span>Kitob o&apos;qing, bilimingizni sinang</span>
+            </div>
           </footer>
         </AuthProvider>
       </body>

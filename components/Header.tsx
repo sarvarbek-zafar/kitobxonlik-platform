@@ -20,9 +20,10 @@ export default function Header() {
 
   return (
     <header className="site-header">
-      <div className="container header-inner">
+      <div className="container">
+        <div className="header-inner">
         <Link href="/" className="brand" onClick={() => setOpen(false)}>
-          <Logo /> <span>Kitobxon</span>
+          <Logo /> <span>KITOBXON</span>
         </Link>
         <button className="menu-btn" aria-label="Menyu" onClick={() => setOpen(!open)}>
           <span /><span /><span />
@@ -63,6 +64,7 @@ export default function Header() {
             )}
           </div>
         </nav>
+        </div>
       </div>
     </header>
   );
