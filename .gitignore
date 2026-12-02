@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+.vercel/
+.env*
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+venv/
+data/*.xlsx
+next-env.d.ts
+*.tsbuildinfo

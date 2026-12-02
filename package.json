@@ -1,0 +1,24 @@
+{
+  "name": "kitobxonlik-platform",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n next,api -c blue,green \"next dev\" \"npm run api-dev\"",
+    "api-dev": "python3 -m uvicorn api.index:app --reload --port 8000",
+    "build": "next build",
+    "start": "next start",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "concurrently": "9.1.2",
+    "typescript": "5.8.3"
+  }
+}
