@@ -126,8 +126,6 @@ input {
 }
 input::placeholder { color: rgba(255, 255, 255, .35); }
 input:focus { outline: 2px solid var(--lime); outline-offset: 1px; border-color: transparent; }
-.code-input { text-align: center; font-size: 1.8rem; letter-spacing: .5em; padding-left: calc(16px + .5em); font-variant-numeric: tabular-nums; }
-.notice { background: var(--ok-soft); border: 1px solid var(--glass-border); border-radius: 12px; padding: 10px 12px; font-size: .92rem; }
 
 /* ---------- Glass cards ---------- */
 .panel, .glass {
@@ -323,3 +321,13 @@ input:focus { outline: 2px solid var(--lime); outline-offset: 1px; border-color:
   border: 2px solid rgba(255, 255, 255, .5);
 }
 @media (max-width: 560px) { .feature-img { margin: 0 -18px; } .num-thumb { width: 52px; height: 52px; } }
+
+/* Parol maydoni */
+.hint { font-weight: 400; color: var(--muted); font-size: .8rem; }
+.pw-wrap { position: relative; }
+.pw-wrap input { padding-right: 104px; }
+.pw-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  background: rgba(255, 255, 255, .08); border: 0; color: var(--text); border-radius: 999px;
+  padding: 6px 12px; font-size: .8rem; cursor: pointer;
+}

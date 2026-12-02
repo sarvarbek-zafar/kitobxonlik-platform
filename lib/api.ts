@@ -14,8 +14,7 @@ export type AnswerResult = {
   correct_title: string;
 };
 export type LeaderRow = { display_name: string; best_score: number; rounds_played: number };
-export type Player = { id: string; first_name: string; last_name: string; phone: string; email: string };
-export type CodeSent = { sent: boolean; email: string; dev_code?: string };
+export type Player = { id: string; first_name: string; last_name: string; phone: string; email: string; login: string };
 export type Stats = {
   summary: { rounds: number; correct: number; total: number; best_timed: number };
   recent: { mode: Mode; score: number; total: number; finished_at: string }[];
@@ -52,10 +51,9 @@ const post = (body?: unknown): RequestInit => ({
 
 export const api = {
   me: () => call<{ player: Player | null }>("/auth/me"),
-  register: (b: { first_name: string; last_name: string; phone: string; email: string }) =>
-    call<CodeSent>("/auth/register", post(b)),
-  requestCode: (email: string) => call<CodeSent>("/auth/request-code", post({ email })),
-  verify: (email: string, code: string) => call<{ player: Player }>("/auth/verify", post({ email, code })),
+  register: (b: { first_name: string; last_name: string; phone: string; email: string; login: string; password: string }) =>
+    call<{ player: Player }>("/auth/register", post(b)),
+  login: (login: string, password: string) => call<{ player: Player }>("/auth/login", post({ login, password })),
   logout: () => call<{ ok: boolean }>("/auth/logout", post()),
   stats: () => call<Stats>("/me/stats"),
 

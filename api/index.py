@@ -6,12 +6,10 @@ Lokal: `npm run dev` (Next.js + uvicorn birga) yoki `uvicorn api.index:app --rel
 
 import hashlib
 import hmac
-import json
 import os
 import random
 import re
 import secrets
-import urllib.request
 from contextlib import contextmanager
 from typing import Literal
 from uuid import UUID
@@ -28,9 +26,9 @@ TIMED_LIMIT_MS = 30_000  # vaqtli raundda bitta savolga 30 soniya
 
 SESSION_COOKIE = "kx_session"
 SESSION_DAYS = 30
-CODE_TTL_MIN = 10
-CODE_MAX_ATTEMPTS = 5
-CODE_RESEND_SECONDS = 60
+MAX_FAILED_LOGINS = 5      # ketma-ket noto'g'ri urinishlar
+LOCK_MINUTES = 15          # shundan so'ng akkaunt vaqtincha bloklanadi
+PASSWORD_MIN = 8
 
 app = FastAPI(
     title="Kitobxonlik API",
@@ -57,14 +55,13 @@ class RegisterIn(BaseModel):
     last_name: str = Field(min_length=1, max_length=50)
     phone: str = Field(min_length=7, max_length=25)
     email: str = Field(min_length=5, max_length=120)
+    login: str = Field(min_length=3, max_length=30)
+    password: str = Field(min_length=1, max_length=128)
 
 
-class EmailIn(BaseModel):
-    email: str = Field(min_length=5, max_length=120)
-
-
-class VerifyIn(EmailIn):
-    code: str = Field(min_length=6, max_length=6)
+class LoginIn(BaseModel):
+    login: str = Field(min_length=1, max_length=120)   # login yoki email
+    password: str = Field(min_length=1, max_length=128)
 
 
 class RoundIn(BaseModel):
@@ -115,136 +112,126 @@ def norm_name(name: str, label: str) -> str:
     return n
 
 
-def _hash(value: str) -> str:
-    key = os.environ.get("AUTH_SECRET", "").encode()
-    return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
+LOGIN_RE = re.compile(r"^[a-z0-9_.]{3,30}$")
 
 
-def dev_mode() -> bool:
-    return os.environ.get("AUTH_DEV_MODE") == "1"
+def norm_login(login: str) -> str:
+    v = login.strip().lower()
+    if not LOGIN_RE.match(v):
+        raise HTTPException(422, "Login 3-30 ta belgidan iborat bo'lsin: lotin harflari, raqamlar, _ yoki .")
+    return v
 
 
-def send_code_email(to: str, first_name: str, code: str) -> None:
-    api_key = os.environ.get("RESEND_API_KEY")
-    if not api_key:
-        if dev_mode():
-            print(f"[AUTH_DEV_MODE] {to} uchun kod: {code}")
-            return
-        raise HTTPException(500, "Email xizmati sozlanmagan (RESEND_API_KEY)")
-    sender = os.environ.get("EMAIL_FROM", "Kitobxon <onboarding@resend.dev>")
-    html = (
-        f"<p>Assalomu alaykum, {first_name}!</p>"
-        f"<p>Kitobxon platformasiga kirish kodingiz: <b style='font-size:22px;letter-spacing:4px'>{code}</b></p>"
-        f"<p>Kod {CODE_TTL_MIN} daqiqa amal qiladi. Agar siz so'ramagan bo'lsangiz, bu xatni e'tiborsiz qoldiring.</p>"
-    )
-    req = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=json.dumps({"from": sender, "to": [to], "subject": f"Kirish kodi: {code}", "html": html}).encode(),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
-    )
+def check_password(pw: str) -> None:
+    if len(pw) < PASSWORD_MIN:
+        raise HTTPException(422, f"Parol kamida {PASSWORD_MIN} ta belgidan iborat bo'lsin")
+    if pw.isdigit() or pw.isalpha():
+        raise HTTPException(422, "Parolda ham harf, ham raqam bo'lsin")
+
+
+# Parol xeshi: scrypt (Python standart kutubxonasi), har parolga alohida tasodifiy "tuz".
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+
+
+def hash_password(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(pw.encode(), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32)
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(pw: str, stored: str) -> bool:
     try:
-        urllib.request.urlopen(req, timeout=10).read()
-    except Exception as e:  # noqa: BLE001
-        print("Resend xatosi:", e)
-        raise HTTPException(502, "Kodni emailga yuborib bo'lmadi. Birozdan so'ng qayta urinib ko'ring.")
+        algo, n, r, p, salt, dk = stored.split("$")
+        if algo != "scrypt":
+            return False
+        calc = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p), dklen=len(dk) // 2)
+        return hmac.compare_digest(calc.hex(), dk)
+    except (ValueError, TypeError):
+        return False
 
 
-def issue_code(conn, player) -> dict:
-    last = conn.execute(
-        "SELECT created_at > now() - make_interval(secs => %s) AS recent FROM login_codes "
-        "WHERE player_id = %s ORDER BY created_at DESC LIMIT 1",
-        (CODE_RESEND_SECONDS, player["id"]),
-    ).fetchone()
-    if last and last["recent"]:
-        raise HTTPException(429, f"Kod yaqinda yuborildi. {CODE_RESEND_SECONDS} soniyadan so'ng qayta so'rang.")
-    code = f"{secrets.randbelow(1_000_000):06d}"
+# Bazada mavjud bo'lmagan login uchun ham shuncha vaqt sarflash (login borligini vaqtdan bilib bo'lmasin)
+_DUMMY_HASH = hash_password("dummy-password-1")
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def start_session(conn, response: Response, player_id) -> None:
+    token = secrets.token_urlsafe(32)
     conn.execute(
-        "INSERT INTO login_codes (player_id, code_hash, expires_at) "
-        "VALUES (%s, %s, now() + make_interval(mins => %s))",
-        (player["id"], _hash(f"{player['id']}:{code}"), CODE_TTL_MIN),
+        "INSERT INTO sessions (token_hash, player_id, expires_at) "
+        "VALUES (%s, %s, now() + make_interval(days => %s))",
+        (_token_hash(token), player_id, SESSION_DAYS),
     )
-    send_code_email(player["email"], player["first_name"], code)
-    out = {"sent": True, "email": player["email"]}
-    if dev_mode() and not os.environ.get("RESEND_API_KEY"):
-        out["dev_code"] = code  # faqat lokal ishlab chiqish uchun
-    return out
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
+        secure=os.environ.get("VERCEL") == "1", path="/",
+    )
 
 
-PLAYER_COLS = "id, first_name, last_name, phone, email"
+PLAYER_COLS = "id, first_name, last_name, phone, email, login"
 
 
 @app.post("/api/py/auth/register")
-def register(body: RegisterIn):
+def register(body: RegisterIn, response: Response):
     first, last = norm_name(body.first_name, "Ism"), norm_name(body.last_name, "Familiya")
-    email, phone = norm_email(body.email), norm_phone(body.phone)
+    email, phone, login = norm_email(body.email), norm_phone(body.phone), norm_login(body.login)
+    check_password(body.password)
     with db() as conn:
-        existing = conn.execute(
-            "SELECT id, email_verified_at FROM players WHERE email = %s", (email,)
-        ).fetchone()
-        if existing and existing["email_verified_at"]:
+        taken = conn.execute(
+            "SELECT login = %s AS l, email = %s AS e, phone = %s AS p FROM players "
+            "WHERE login = %s OR email = %s OR phone = %s",
+            (login, email, phone, login, email, phone),
+        ).fetchall()
+        if any(t["l"] for t in taken):
+            raise HTTPException(409, "Bu login band. Boshqasini tanlang.")
+        if any(t["e"] for t in taken):
             raise HTTPException(409, "Bu email bilan allaqachon ro'yxatdan o'tilgan. \"Kirish\" bo'limidan foydalaning.")
-        phone_owner = conn.execute("SELECT id FROM players WHERE phone = %s", (phone,)).fetchone()
-        if phone_owner and (not existing or phone_owner["id"] != existing["id"]):
+        if any(t["p"] for t in taken):
             raise HTTPException(409, "Bu telefon raqami boshqa akkauntga bog'langan.")
-        if existing:  # tasdiqlanmagan ro'yxatdan o'tish: ma'lumotlarni yangilaymiz
+        try:
             player = conn.execute(
-                f"UPDATE players SET first_name=%s, last_name=%s, phone=%s WHERE id=%s RETURNING {PLAYER_COLS}",
-                (first, last, phone, existing["id"]),
+                f"""INSERT INTO players (first_name, last_name, phone, email, login, password_hash)
+                    VALUES (%s, %s, %s, %s, %s, %s) RETURNING {PLAYER_COLS}""",
+                (first, last, phone, email, login, hash_password(body.password)),
             ).fetchone()
-        else:
-            player = conn.execute(
-                f"INSERT INTO players (first_name, last_name, phone, email) VALUES (%s,%s,%s,%s) RETURNING {PLAYER_COLS}",
-                (first, last, phone, email),
-            ).fetchone()
-        return issue_code(conn, player)
+        except psycopg.errors.UniqueViolation:
+            raise HTTPException(409, "Bu login, email yoki telefon allaqachon ro'yxatdan o'tgan.")
+        start_session(conn, response, player["id"])
+    return {"player": player}
 
 
-@app.post("/api/py/auth/request-code")
-def request_code(body: EmailIn):
-    email = norm_email(body.email)
+@app.post("/api/py/auth/login")
+def login(body: LoginIn, response: Response):
+    ident = body.login.strip().lower()
+    bad = HTTPException(401, "Login yoki parol noto'g'ri")
     with db() as conn:
-        player = conn.execute(
-            f"SELECT {PLAYER_COLS} FROM players WHERE email = %s AND email_verified_at IS NOT NULL", (email,)
+        row = conn.execute(
+            f"""SELECT {PLAYER_COLS}, password_hash, failed_logins,
+                       locked_until > now() AS locked
+                FROM players WHERE login = %s OR email = %s""",
+            (ident, ident),
         ).fetchone()
-        if not player:
-            raise HTTPException(404, "Bu email bilan ro'yxatdan o'tilmagan. Avval ro'yxatdan o'ting.")
-        return issue_code(conn, player)
-
-
-@app.post("/api/py/auth/verify")
-def verify(body: VerifyIn, response: Response):
-    email = norm_email(body.email)
-    with db() as conn:
-        player = conn.execute(f"SELECT {PLAYER_COLS} FROM players WHERE email = %s", (email,)).fetchone()
-        if not player:
-            raise HTTPException(400, "Kod noto'g'ri")
-        lc = conn.execute(
-            "SELECT id, code_hash, attempts FROM login_codes "
-            "WHERE player_id = %s AND used_at IS NULL AND expires_at > now() "
-            "ORDER BY created_at DESC LIMIT 1",
-            (player["id"],),
-        ).fetchone()
-        if not lc or lc["attempts"] >= CODE_MAX_ATTEMPTS:
-            raise HTTPException(400, "Kod eskirgan. Yangi kod so'rang.")
-        if not hmac.compare_digest(lc["code_hash"], _hash(f"{player['id']}:{body.code.strip()}")):
-            conn.execute("UPDATE login_codes SET attempts = attempts + 1 WHERE id = %s", (lc["id"],))
-            raise HTTPException(400, "Kod noto'g'ri")
-        conn.execute("UPDATE login_codes SET used_at = now() WHERE id = %s", (lc["id"],))
-        conn.execute(
-            "UPDATE players SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = %s",
-            (player["id"],),
-        )
-        token = secrets.token_urlsafe(32)
-        conn.execute(
-            "INSERT INTO sessions (token_hash, player_id, expires_at) "
-            "VALUES (%s, %s, now() + make_interval(days => %s))",
-            (_hash(token), player["id"], SESSION_DAYS),
-        )
-    response.set_cookie(
-        SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
-        secure=not dev_mode(), path="/",
-    )
+        if not row:
+            verify_password(body.password, _DUMMY_HASH)
+            raise bad
+        if row["locked"]:
+            raise HTTPException(429, f"Juda ko'p noto'g'ri urinish. {LOCK_MINUTES} daqiqadan so'ng qayta urinib ko'ring.")
+        if not verify_password(body.password, row["password_hash"]):
+            conn.execute(
+                """UPDATE players SET failed_logins = failed_logins + 1,
+                       locked_until = CASE WHEN failed_logins + 1 >= %s
+                                           THEN now() + make_interval(mins => %s) END
+                   WHERE id = %s""",
+                (MAX_FAILED_LOGINS, LOCK_MINUTES, row["id"]),
+            )
+            conn.commit()  # xatoda ulanish rollback qiladi, hisoblagich saqlanib qolsin
+            raise bad
+        conn.execute("UPDATE players SET failed_logins = 0, locked_until = NULL WHERE id = %s", (row["id"],))
+        start_session(conn, response, row["id"])
+    player = {k: row[k] for k in ("id", "first_name", "last_name", "phone", "email", "login")}
     return {"player": player}
 
 
@@ -255,7 +242,7 @@ def current_player(request: Request, conn, required: bool = True):
         player = conn.execute(
             f"SELECT p.{PLAYER_COLS.replace(', ', ', p.')} FROM sessions s JOIN players p ON p.id = s.player_id "
             "WHERE s.token_hash = %s AND s.expires_at > now()",
-            (_hash(token),),
+            (_token_hash(token),),
         ).fetchone()
     if required and not player:
         raise HTTPException(401, "Avval tizimga kiring")
@@ -273,7 +260,7 @@ def logout(request: Request, response: Response):
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         with db() as conn:
-            conn.execute("DELETE FROM sessions WHERE token_hash = %s", (_hash(token),))
+            conn.execute("DELETE FROM sessions WHERE token_hash = %s", (_token_hash(token),))
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
 

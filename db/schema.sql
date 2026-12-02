@@ -41,26 +41,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS questions_excerpt_type_uq ON questions(excerpt
 
 -- O'yinchilar (ro'yxatdan o'tgan foydalanuvchilar)
 CREATE TABLE IF NOT EXISTS players (
-    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    first_name         TEXT NOT NULL,
-    last_name          TEXT NOT NULL,
-    phone              TEXT NOT NULL UNIQUE,     -- +998XXXXXXXXX ko'rinishida
-    email              TEXT NOT NULL UNIQUE,     -- kichik harflarda
-    email_verified_at  TIMESTAMPTZ,
-    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    first_name     TEXT NOT NULL,
+    last_name      TEXT NOT NULL,
+    phone          TEXT NOT NULL UNIQUE,     -- +998XXXXXXXXX ko'rinishida
+    email          TEXT NOT NULL UNIQUE,     -- kichik harflarda
+    login          TEXT NOT NULL UNIQUE,     -- kichik harflarda, a-z 0-9 _ .
+    password_hash  TEXT NOT NULL,            -- scrypt$N$r$p$tuz$xesh (parolning o'zi saqlanmaydi)
+    failed_logins  SMALLINT NOT NULL DEFAULT 0,
+    locked_until   TIMESTAMPTZ,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
--- Emailga yuboriladigan bir martalik kirish kodlari (kodning o'zi emas, xeshi saqlanadi)
-CREATE TABLE IF NOT EXISTS login_codes (
-    id          BIGSERIAL PRIMARY KEY,
-    player_id   UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
-    code_hash   TEXT NOT NULL,
-    attempts    SMALLINT NOT NULL DEFAULT 0,
-    expires_at  TIMESTAMPTZ NOT NULL,
-    used_at     TIMESTAMPTZ,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS login_codes_player_idx ON login_codes(player_id, created_at DESC);
 
 -- Sessiyalar (cookie'dagi tokenning xeshi)
 CREATE TABLE IF NOT EXISTS sessions (

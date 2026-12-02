@@ -8,7 +8,7 @@ const steps = [
   {
     img: "/images/gullar-sm.webp",
     t: "Ro'yxatdan o'ting",
-    d: "Ism, familiya, telefon va email kiriting. Emailga kelgan kod bilan tasdiqlang.",
+    d: "Ism, familiya, telefon va email kiriting, o'zingizga login va parol tanlang.",
     icon: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 8c0-3.3 3.1-6 7-6s7 2.7 7 6" />,
   },
   {

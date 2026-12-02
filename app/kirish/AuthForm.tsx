@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api, type CodeSent } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 
 type Tab = "register" | "login";
@@ -16,6 +16,8 @@ function formatPhone(v: string) {
   return "+" + p.join(" ");
 }
 
+const empty = { first_name: "", last_name: "", phone: "+998 ", email: "", login: "", password: "", password2: "" };
+
 export default function AuthForm() {
   const router = useRouter();
   const params = useSearchParams();
@@ -23,124 +25,67 @@ export default function AuthForm() {
   const next = raw.startsWith("/") && !raw.startsWith("//") ? raw : "/play";
   const { player, setPlayer } = useAuth();
 
-  const [tab, setTab] = useState<Tab>("register");
-  const [form, setForm] = useState({ first_name: "", last_name: "", phone: "+998 ", email: "" });
-  const [sent, setSent] = useState<CodeSent | null>(null);
-  const [code, setCode] = useState("");
+  const [tab, setTab] = useState<Tab>("login");
+  const [form, setForm] = useState(empty);
+  const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cooldown, setCooldown] = useState(0);
-  const codeRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (player) router.replace(next);
   }, [player, next, router]);
 
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const t = setTimeout(() => setCooldown(cooldown - 1), 1000);
-    return () => clearTimeout(t);
-  }, [cooldown]);
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    let v = e.target.value;
+    if (k === "phone") v = formatPhone(v);
+    if (k === "login") v = v.toLowerCase().replace(/[^a-z0-9_.]/g, "");
+    setForm({ ...form, [k]: v });
+  };
 
-  useEffect(() => {
-    if (sent) codeRef.current?.focus();
-  }, [sent]);
-
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setForm({ ...form, [k]: k === "phone" ? formatPhone(e.target.value) : e.target.value });
-
-  async function run(fn: () => Promise<void>) {
-    setBusy(true);
+  function switchTab(t: Tab) {
+    setTab(t);
     setError(null);
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (tab === "register" && form.password !== form.password2) {
+      setError("Parollar bir xil emas");
+      return;
+    }
+    setBusy(true);
     try {
-      await fn();
-    } catch (e) {
-      setError((e as Error).message);
+      const { password2: _, ...data } = form;
+      const r = tab === "register" ? await api.register(data) : await api.login(form.login, form.password);
+      setPlayer(r.player);
+      router.replace(next);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
   }
 
-  const sendCode = () =>
-    run(async () => {
-      const r = tab === "register" ? await api.register(form) : await api.requestCode(form.email);
-      setSent(r);
-      setCode("");
-      setCooldown(60);
-    });
-
-  const verify = () =>
-    run(async () => {
-      const r = await api.verify(sent!.email, code);
-      setPlayer(r.player);
-      router.replace(next);
-    });
-
-  if (sent) {
-    return (
-      <div className="auth-wrap">
-        <div className="panel auth-card">
-          <h1>Emailni tasdiqlang</h1>
-          <p className="muted">
-            <b>{sent.email}</b> manziliga 6 xonali kod yubordik. Xat kelmasa, &quot;Spam&quot; papkasini tekshiring.
-          </p>
-          {sent.dev_code && <p className="notice">Lokal rejim: kod <b>{sent.dev_code}</b></p>}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              verify();
-            }}
-            className="form"
-          >
-            <input
-              ref={codeRef}
-              className="code-input"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-              placeholder="••••••"
-            />
-            {error && <p className="error">{error}</p>}
-            <button className="btn primary lg block" disabled={busy || code.length !== 6}>
-              {busy ? "Tekshirilmoqda…" : "Tasdiqlash"}
-            </button>
-          </form>
-          <div className="row between small">
-            <button className="link-btn" onClick={() => { setSent(null); setError(null); }}>← Ortga</button>
-            <button className="link-btn" disabled={cooldown > 0 || busy} onClick={sendCode}>
-              {cooldown > 0 ? `Qayta yuborish (${cooldown})` : "Kodni qayta yuborish"}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const pwType = showPw ? "text" : "password";
 
   return (
     <div className="auth-wrap">
       <div className="panel auth-card">
         <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "register"} className={tab === "register" ? "tab active" : "tab"} onClick={() => { setTab("register"); setError(null); }}>
-            Ro&apos;yxatdan o&apos;tish
-          </button>
-          <button role="tab" aria-selected={tab === "login"} className={tab === "login" ? "tab active" : "tab"} onClick={() => { setTab("login"); setError(null); }}>
+          <button role="tab" aria-selected={tab === "login"} className={tab === "login" ? "tab active" : "tab"} onClick={() => switchTab("login")}>
             Kirish
+          </button>
+          <button role="tab" aria-selected={tab === "register"} className={tab === "register" ? "tab active" : "tab"} onClick={() => switchTab("register")}>
+            Ro&apos;yxatdan o&apos;tish
           </button>
         </div>
         <p className="muted">
           {tab === "register"
-            ? "Tanlovda qatnashish uchun ma'lumotlaringizni kiriting."
-            : "Ro'yxatdan o'tgan emailingizni kiriting, unga kirish kodi yuboriladi."}
+            ? "Tanlovda qatnashish uchun ma'lumotlaringizni kiriting va login, parol o'ylab toping."
+            : "Login (yoki email) va parolingizni kiriting."}
         </p>
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            sendCode();
-          }}
-        >
+        <form className="form" onSubmit={submit}>
           {tab === "register" && (
             <>
               <div className="grid-2 tight">
@@ -157,15 +102,51 @@ export default function AuthForm() {
                 Telefon raqami
                 <input required type="tel" autoComplete="tel" value={form.phone} onChange={set("phone")} placeholder="+998 90 123 45 67" />
               </label>
+              <label className="field">
+                Elektron pochta
+                <input required type="email" autoComplete="email" value={form.email} onChange={set("email")} placeholder="siz@example.com" maxLength={120} />
+              </label>
             </>
           )}
           <label className="field">
-            Elektron pochta
-            <input required type="email" autoComplete="email" value={form.email} onChange={set("email")} placeholder="siz@example.com" maxLength={120} />
+            {tab === "register" ? "Login" : "Login yoki email"}
+            <input
+              required
+              autoComplete="username"
+              value={form.login}
+              onChange={tab === "register" ? set("login") : (e) => setForm({ ...form, login: e.target.value })}
+              placeholder={tab === "register" ? "masalan, sarvar_93" : ""}
+              maxLength={tab === "register" ? 30 : 120}
+            />
+            {tab === "register" && <small className="hint">Lotin harflari, raqamlar, _ yoki . (3–30 belgi)</small>}
           </label>
+          <label className="field">
+            Parol
+            <div className="pw-wrap">
+              <input
+                required
+                type={pwType}
+                autoComplete={tab === "register" ? "new-password" : "current-password"}
+                value={form.password}
+                onChange={set("password")}
+                minLength={tab === "register" ? 8 : undefined}
+                maxLength={128}
+              />
+              <button type="button" className="pw-toggle" onClick={() => setShowPw(!showPw)} aria-label={showPw ? "Parolni yashirish" : "Parolni ko'rsatish"}>
+                {showPw ? "Yashirish" : "Ko'rsatish"}
+              </button>
+            </div>
+            {tab === "register" && <small className="hint">Kamida 8 belgi, harf va raqam aralash</small>}
+          </label>
+          {tab === "register" && (
+            <label className="field">
+              Parolni takrorlang
+              <input required type={pwType} autoComplete="new-password" value={form.password2} onChange={set("password2")} maxLength={128} />
+            </label>
+          )}
           {error && <p className="error">{error}</p>}
           <button className="btn primary lg block" disabled={busy}>
-            {busy ? "Yuborilmoqda…" : "Kod olish"}
+            {busy ? "Kutilmoqda…" : tab === "register" ? "Ro'yxatdan o'tish" : "Kirish"}
           </button>
         </form>
       </div>
