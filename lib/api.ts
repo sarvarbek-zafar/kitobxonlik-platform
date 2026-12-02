@@ -54,6 +54,8 @@ export const api = {
   register: (b: { first_name: string; last_name: string; phone: string; email: string; login: string; password: string }) =>
     call<{ player: Player }>("/auth/register", post(b)),
   login: (login: string, password: string) => call<{ player: Player }>("/auth/login", post({ login, password })),
+  changePassword: (current_password: string, new_password: string) =>
+    call<{ ok: boolean }>("/auth/change-password", post({ current_password, new_password })),
   logout: () => call<{ ok: boolean }>("/auth/logout", post()),
   stats: () => call<Stats>("/me/stats"),
 

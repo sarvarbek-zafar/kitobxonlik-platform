@@ -323,6 +323,7 @@ input:focus { outline: 2px solid var(--lime); outline-offset: 1px; border-color:
 @media (max-width: 560px) { .feature-img { margin: 0 -18px; } .num-thumb { width: 52px; height: 52px; } }
 
 /* Parol maydoni */
+.notice { background: var(--ok-soft); border: 1px solid var(--glass-border); border-radius: 12px; padding: 10px 12px; font-size: .92rem; }
 .hint { font-weight: 400; color: var(--muted); font-size: .8rem; }
 .pw-wrap { position: relative; }
 .pw-wrap input { padding-right: 104px; }

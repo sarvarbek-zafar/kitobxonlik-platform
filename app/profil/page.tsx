@@ -6,6 +6,66 @@ import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/components/AuthProvider";
 import { api, type Stats } from "@/lib/api";
 
+function ChangePassword() {
+  const [f, setF] = useState({ current: "", next: "", next2: "" });
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  const type = show ? "text" : "password";
+
+  async function submit() {
+    setMsg(null);
+    if (f.next !== f.next2) return setMsg({ ok: false, text: "Yangi parollar bir xil emas." });
+    setBusy(true);
+    try {
+      await api.changePassword(f.current, f.next);
+      setF({ current: "", next: "", next2: "" });
+      setMsg({ ok: true, text: "Parol o'zgartirildi. Boshqa qurilmalardagi sessiyalar yopildi." });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h2 className="h3">Parolni o&apos;zgartirish</h2>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <label className="field">
+          Joriy parol
+          <div className="pw-wrap">
+            <input required type={type} autoComplete="current-password" value={f.current} onChange={set("current")} maxLength={128} />
+            <button type="button" className="pw-toggle" onClick={() => setShow(!show)} aria-label={show ? "Parollarni yashirish" : "Parollarni ko'rsatish"}>
+              {show ? "Yashirish" : "Ko'rsatish"}
+            </button>
+          </div>
+        </label>
+        <div className="grid-2">
+          <label className="field">
+            Yangi parol
+            <input required type={type} autoComplete="new-password" value={f.next} onChange={set("next")} minLength={8} maxLength={128} />
+            <small className="hint">Kamida 8 belgi, harf va raqam aralash</small>
+          </label>
+          <label className="field">
+            Yangi parolni takrorlang
+            <input required type={type} autoComplete="new-password" value={f.next2} onChange={set("next2")} maxLength={128} />
+          </label>
+        </div>
+        {msg && <p className={msg.ok ? "notice" : "error"}>{msg.text}</p>}
+        <button className="btn primary" disabled={busy}>{busy ? "Saqlanmoqda…" : "Saqlash"}</button>
+      </form>
+    </div>
+  );
+}
+
 function Profile() {
   const { player } = useAuth();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -24,7 +84,7 @@ function Profile() {
         <span className="avatar lg">{player.first_name[0]}{player.last_name[0]}</span>
         <div>
           <h1>{player.first_name} {player.last_name}</h1>
-          <p className="muted small">{player.email} · {player.phone}</p>
+          <p className="muted small">@{player.login} · {player.email} · {player.phone}</p>
         </div>
       </div>
 
@@ -54,6 +114,8 @@ function Profile() {
           </table>
         )}
       </div>
+
+      <ChangePassword />
     </section>
   );
 }

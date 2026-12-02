@@ -64,6 +64,11 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
 class RoundIn(BaseModel):
     mode: Literal["practice", "timed"] = "practice"
 
@@ -220,12 +225,15 @@ def login(body: LoginIn, response: Response):
         if row["locked"]:
             raise HTTPException(429, f"Juda ko'p noto'g'ri urinish. {LOCK_MINUTES} daqiqadan so'ng qayta urinib ko'ring.")
         if not verify_password(body.password, row["password_hash"]):
+            # Blok qo'yilganda hisoblagich nolga qaytadi: blok tugagach yana 5 ta urinish beriladi
+            # (aks holda blokdan keyingi birinchi xatoning o'zi yana 15 daqiqaga bloklardi).
             conn.execute(
-                """UPDATE players SET failed_logins = failed_logins + 1,
-                       locked_until = CASE WHEN failed_logins + 1 >= %s
-                                           THEN now() + make_interval(mins => %s) END
+                """UPDATE players SET
+                       failed_logins = CASE WHEN failed_logins + 1 >= %s THEN 0 ELSE failed_logins + 1 END,
+                       locked_until  = CASE WHEN failed_logins + 1 >= %s
+                                            THEN now() + make_interval(mins => %s) END
                    WHERE id = %s""",
-                (MAX_FAILED_LOGINS, LOCK_MINUTES, row["id"]),
+                (MAX_FAILED_LOGINS, MAX_FAILED_LOGINS, LOCK_MINUTES, row["id"]),
             )
             conn.commit()  # xatoda ulanish rollback qiladi, hisoblagich saqlanib qolsin
             raise bad
@@ -247,6 +255,26 @@ def current_player(request: Request, conn, required: bool = True):
     if required and not player:
         raise HTTPException(401, "Avval tizimga kiring")
     return player
+
+
+@app.post("/api/py/auth/change-password")
+def change_password(body: ChangePasswordIn, request: Request, response: Response):
+    with db() as conn:
+        player = current_player(request, conn)
+        stored = conn.execute("SELECT password_hash FROM players WHERE id = %s", (player["id"],)).fetchone()
+        if not verify_password(body.current_password, stored["password_hash"]):
+            raise HTTPException(400, "Joriy parol noto'g'ri")
+        check_password(body.new_password)
+        if body.new_password == body.current_password:
+            raise HTTPException(422, "Yangi parol joriy paroldan farq qilsin")
+        conn.execute(
+            "UPDATE players SET password_hash = %s WHERE id = %s",
+            (hash_password(body.new_password), player["id"]),
+        )
+        # Boshqa qurilmalardagi sessiyalar yopiladi, joriy qurilmaga yangi sessiya beriladi.
+        conn.execute("DELETE FROM sessions WHERE player_id = %s", (player["id"],))
+        start_session(conn, response, player["id"])
+    return {"ok": True}
 
 
 @app.get("/api/py/auth/me")

@@ -11,7 +11,7 @@ components/     Header, AuthProvider (joriy foydalanuvchi), RequireAuth
 lib/api.ts      Frontend -> API chaqiruvlari
 api/index.py    FastAPI: /api/py/* (auth, raund yaratish, javob tekshirish, reyting)
 db/schema.sql   Postgres sxemasi
-scripts/        apply_schema.py (sxemani qo'llash), import_excel.py (datasetni import qilish)
+scripts/        apply_schema.py (sxema), import_excel.py (dataset importi), reset_password.py (parolni tiklash)
 ```
 
 ## Ma'lumotlar modeli
@@ -28,9 +28,11 @@ scripts/        apply_schema.py (sxemani qo'llash), import_excel.py (datasetni i
 1. Ro'yxatdan o'tish: ism, familiya, telefon, email, login va parol (kamida 8 belgi, harf va raqam aralash).
 2. Kirish: login **yoki** email + parol.
 3. Parolning o'zi hech qayerda saqlanmaydi: bazada faqat `scrypt` xeshi (har parolga alohida tasodifiy tuz bilan) turadi.
-4. 5 marta ketma-ket noto'g'ri parol kiritilsa, akkaunt 15 daqiqaga bloklanadi.
+4. 5 marta ketma-ket noto'g'ri parol kiritilsa, akkaunt 15 daqiqaga bloklanadi; blok tugagach yana 5 ta urinish beriladi.
 5. Sessiya `kx_session` httpOnly cookie'da, 30 kun amal qiladi. O'yin va natijalar faqat tizimga kirganlar uchun.
-6. Reytingda faqat "Ism F." ko'rinadi; telefon, email va login hech kimga ko'rsatilmaydi.
+6. Profil sahifasida parolni o'zgartirish mumkin; o'zgartirilganda boshqa qurilmalardagi sessiyalar yopiladi.
+7. Parolni unutganlar uchun (email orqali tiklash yo'q): admin `python scripts/reset_password.py <login yoki email>` bilan vaqtinchalik parol oladi va foydalanuvchiga beradi; u kirgach Profilda o'z parolini qo'yadi.
+8. Reytingda faqat "Ism F." ko'rinadi; telefon, email va login hech kimga ko'rsatilmaydi.
 
 ## Vercel + Neon'ga joylash
 
