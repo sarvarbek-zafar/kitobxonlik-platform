@@ -10,7 +10,8 @@ app/            Next.js sahifalari: / (bosh sahifa), /kirish, /play, /leaderboar
 components/     Header, AuthProvider (joriy foydalanuvchi), RequireAuth
 lib/api.ts      Frontend -> API chaqiruvlari
 api/index.py    FastAPI: /api/py/* (auth, raund yaratish, javob tekshirish, reyting)
-db/schema.sql   Postgres sxemasi
+db/             schema.sql (sxema), check.sql (tekshiruv)
+docs/NEON.md    Neon bazasini qurish qo'llanmasi
 scripts/        apply_schema.py (sxema), import_excel.py (dataset importi), reset_password.py (parolni tiklash)
 ```
 
@@ -36,19 +37,13 @@ scripts/        apply_schema.py (sxema), import_excel.py (dataset importi), rese
 
 ## Vercel + Neon'ga joylash
 
-1. **Vercel'ga import:** [vercel.com/new](https://vercel.com/new) → shu GitHub repo'ni tanlang → Framework: Next.js (avtomatik) → Deploy.
-2. **Neon ulash:** Vercel loyihasi → **Storage** → **Create Database** → **Neon** → loyihaga ulang. Vercel `DATABASE_URL` (va boshqa `PG*`) o'zgaruvchilarini avtomatik qo'shadi.
-3. **Qayta deploy:** Deployments → oxirgisi → **Redeploy** (yangi env o'zgaruvchilar kuchga kirishi uchun).
-4. **Sxema va data** (kompyuteringizdan, bir marta):
-   ```bash
-   npm i -g vercel && vercel link && vercel env pull .env.local   # DATABASE_URL ni oladi
-   export $(grep DATABASE_URL .env.local | xargs)
-   pip install -r scripts/requirements.txt
-   python scripts/apply_schema.py
-   python scripts/import_excel.py data/dataset.xlsx --excerpt-col "Parcha" --title-col "Kitob"
-   ```
-   Ustun nomlarini Excel'dagi sarlavhalarga moslang (berilmasa 1-ustun parcha, 2-ustun kitob nomi). Qayta import xavfsiz.
-5. Tekshirish: `https://<sayt>.vercel.app/api/py/health` → `{"ok":true,"books":...}`. API hujjati: `/api/py/docs`.
+Batafsil bosqichma-bosqich qo'llanma: **[docs/NEON.md](docs/NEON.md)**. Qisqacha:
+
+1. **Vercel'ga import:** [vercel.com/new](https://vercel.com/new) → shu GitHub repo'ni tanlang → Deploy.
+2. **Neon ulash:** Vercel loyihasi → **Storage** → **Create Database** → **Neon**, region **Frankfurt (eu-central-1)** (funksiyalar ham `vercel.json` bo'yicha `fra1` da) → loyihaga ulang → **Redeploy**.
+3. **Sxema:** Neon konsoli → **SQL Editor** → `db/schema.sql` → **Run**; keyin `db/check.sql` bilan tekshiring.
+4. **Data:** `python scripts/import_excel.py data/dataset.xlsx --sql data/seed.sql` → `seed.sql` ni SQL Editor'da **Run** (yoki `DATABASE_URL` bilan to'g'ridan-to'g'ri import).
+5. **Tekshirish:** `https://<sayt>.vercel.app/api/py/health` → `{"ok":true,"books":...}`. API hujjati: `/api/py/docs`.
 
 ## Lokal ishga tushirish
 

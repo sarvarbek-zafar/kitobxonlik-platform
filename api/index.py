@@ -170,6 +170,7 @@ def start_session(conn, response: Response, player_id) -> None:
         "VALUES (%s, %s, now() + make_interval(days => %s))",
         (_token_hash(token), player_id, SESSION_DAYS),
     )
+    conn.execute("DELETE FROM sessions WHERE player_id = %s AND expires_at < now()", (player_id,))
     response.set_cookie(
         SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
         secure=os.environ.get("VERCEL") == "1", path="/",

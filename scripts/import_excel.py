@@ -2,9 +2,12 @@
 
     python scripts/import_excel.py data/dataset.xlsx
     python scripts/import_excel.py data/dataset.xlsx --excerpt-col Parcha --title-col Kitob
+    python scripts/import_excel.py data/dataset.xlsx --sql data/seed.sql   # bazaga ulanmasdan SQL fayl
 
 Ustun nomlari berilmasa, birinchi ustun parcha, ikkinchisi kitob nomi deb olinadi.
 Qayta ishga tushirish xavfsiz: mavjud kitob va parchalar takrorlanmaydi.
+--sql rejimida DATABASE_URL kerak emas: hosil bo'lgan faylni Neon SQL Editor'ga qo'yib "Run" qiling
+(yoki: psql "$DATABASE_URL" -f data/seed.sql).
 """
 import argparse
 import os
@@ -45,11 +48,12 @@ def main() -> None:
     ap.add_argument("--excerpt-col", default=None, help="parcha ustuni nomi (sarlavha)")
     ap.add_argument("--title-col", default=None, help="kitob nomi ustuni nomi (sarlavha)")
     ap.add_argument("--min-length", type=int, default=40, help="bundan qisqa parchalar o'tkazib yuboriladi")
+    ap.add_argument("--sql", type=pathlib.Path, default=None, help="bazaga yozish o'rniga SQL fayl yaratish")
     args = ap.parse_args()
 
     url = os.environ.get("DATABASE_URL")
-    if not url:
-        sys.exit("DATABASE_URL o'rnatilmagan")
+    if not url and not args.sql:
+        sys.exit("DATABASE_URL o'rnatilmagan (yoki --sql bilan SQL fayl yarating)")
 
     wb = load_workbook(args.xlsx, read_only=True, data_only=True)
     ws = wb[args.sheet] if args.sheet else wb.worksheets[0]
@@ -66,20 +70,33 @@ def main() -> None:
     ei, ti = col(args.excerpt_col, 0), col(args.title_col, 1)
 
     stats = {"rows": 0, "skipped": 0, "books_new": 0, "excerpts_new": 0}
-    with psycopg.connect(url) as conn:
-        for row in rows:
-            stats["rows"] += 1
-            raw = row[ei] if ei < len(row) else None
-            title = row[ti] if ti < len(row) else None
-            if not raw or not title:
-                stats["skipped"] += 1
-                continue
-            raw, title = str(raw), clean_title(str(title))
-            text = clean_text(raw)
-            if len(text) < args.min_length:
-                stats["skipped"] += 1
-                continue
+    items = []  # (title, raw, text)
+    for row in rows:
+        stats["rows"] += 1
+        raw = row[ei] if ei < len(row) else None
+        title = row[ti] if ti < len(row) else None
+        if not raw or not title:
+            stats["skipped"] += 1
+            continue
+        raw, title = str(raw), clean_title(str(title))
+        text = clean_text(raw)
+        if len(text) < args.min_length:
+            stats["skipped"] += 1
+            continue
+        items.append((title, raw, text))
 
+    if args.sql:
+        write_sql(args.sql, items, args.xlsx.name)
+        books = len({title_key(t) for t, _, _ in items})
+        unique = len({(title_key(t), x) for t, _, x in items})
+        print(
+            f"Qatorlar: {stats['rows']}, o'tkazib yuborildi: {stats['skipped']}, takroriy: {len(items) - unique}. "
+            f"{args.sql} yaratildi: {books} ta kitob, {unique} ta parcha."
+        )
+        return
+
+    with psycopg.connect(url) as conn:
+        for title, raw, text in items:
             book = conn.execute(
                 """INSERT INTO books (title, title_key) VALUES (%s, %s)
                    ON CONFLICT (title_key) DO NOTHING RETURNING id""",
@@ -95,7 +112,7 @@ def main() -> None:
 
             exc = conn.execute(
                 """INSERT INTO excerpts (book_id, text_raw, text, source) VALUES (%s, %s, %s, %s)
-                   ON CONFLICT (book_id, text) DO NOTHING RETURNING id""",
+                   ON CONFLICT (book_id, md5(text)) DO NOTHING RETURNING id""",
                 (book_id, raw, text, args.xlsx.name),
             ).fetchone()
             if exc:
@@ -109,6 +126,40 @@ def main() -> None:
         f"Qatorlar: {stats['rows']}, o'tkazib yuborildi: {stats['skipped']}, "
         f"yangi kitoblar: {stats['books_new']}, yangi parchalar: {stats['excerpts_new']}"
     )
+
+
+def sql_str(v: str) -> str:
+    """SQL satr literali (standard_conforming_strings=on, Postgres'da odatiy)."""
+    return "'" + v.replace("\x00", "").replace("'", "''") + "'"
+
+
+def write_sql(path: pathlib.Path, items, source: str) -> None:
+    """Idempotent SQL: qayta ishga tushirilsa dublikat yaratmaydi (bazaga yozish rejimi bilan bir xil)."""
+    out = [
+        "-- Kitobxon: kitob va parchalar importi (scripts/import_excel.py --sql)",
+        f"-- Manba: {source}. Avval db/schema.sql qo'llangan bo'lishi kerak. Qayta ishga tushirish xavfsiz.",
+        "BEGIN;",
+    ]
+    seen = set()
+    for title, _, _ in items:
+        k = title_key(title)
+        if k not in seen:
+            seen.add(k)
+            out.append(f"INSERT INTO books (title, title_key) VALUES ({sql_str(title)}, {sql_str(k)}) ON CONFLICT (title_key) DO NOTHING;")
+    for title, raw, text in items:
+        out.append(
+            "WITH e AS (INSERT INTO excerpts (book_id, text_raw, text, source) "
+            f"SELECT id, {sql_str(raw)}, {sql_str(text)}, {sql_str(source)} FROM books WHERE title_key = {sql_str(title_key(title))} "
+            "ON CONFLICT (book_id, md5(text)) DO NOTHING RETURNING id) "
+            "INSERT INTO questions (type, excerpt_id) SELECT 'excerpt_book', id FROM e ON CONFLICT DO NOTHING;"
+        )
+    out += [
+        "COMMIT;",
+        "SELECT (SELECT count(*) FROM books) AS kitoblar, (SELECT count(*) FROM excerpts) AS parchalar,",
+        "       (SELECT count(*) FROM questions WHERE is_active) AS faol_savollar;",
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,20 @@
--- Kitobxonlik platformasi: Postgres (Neon) sxemasi.
--- Qayta ishga tushirish xavfsiz (IF NOT EXISTS).
+-- =====================================================================
+-- Kitobxon platformasi — Postgres (Neon) sxemasi
+-- =====================================================================
+-- Qanday qo'llanadi:
+--   * Neon konsoli → SQL Editor → shu faylni to'liq qo'yib "Run", yoki
+--   * python scripts/apply_schema.py   (DATABASE_URL bilan)
+-- Qayta ishga tushirish xavfsiz: hamma joyda IF NOT EXISTS; mavjud ma'lumot o'chmaydi.
+-- Avvalgi (email-kodli) sxema qo'llangan bazani ham avtomatik yangilaydi (pastdagi 2-bo'lim).
+-- Tekshirish: db/check.sql
+-- =====================================================================
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid() (PG13+ da o'rnatilgan, zarar qilmaydi)
+
+
+-- ---------------------------------------------------------------------
+-- 1. Jadvallar
+-- ---------------------------------------------------------------------
 
 -- Kitoblar
 CREATE TABLE IF NOT EXISTS books (
@@ -12,17 +25,17 @@ CREATE TABLE IF NOT EXISTS books (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Kitobdan parchalar (bitta kitobga bir nechta parcha)
+-- Kitobdan parchalar (bitta kitobga bir nechta parcha).
+-- Dublikatga qarshi yagonalik matnning o'zida emas, uning md5 xeshida (pastdagi indeks):
+-- uzun parcha (~2 000+ belgi) to'g'ridan-to'g'ri btree indeksga sig'maydi va importni buzadi.
 CREATE TABLE IF NOT EXISTS excerpts (
     id          BIGSERIAL PRIMARY KEY,
     book_id     BIGINT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     text_raw    TEXT NOT NULL,               -- Excel'dagi asl matn (OCR xatolari bilan)
     text        TEXT NOT NULL,               -- tozalangan matn (o'yinda ko'rsatiladi)
     source      TEXT,                        -- masalan, import fayli nomi
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (book_id, text)
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS excerpts_book_idx ON excerpts(book_id);
 
 -- Umumiy savollar jadvali: yangi savol turlari migratsiyasiz qo'shiladi.
 --   type = 'excerpt_book' -> payload {}  (to'g'ri javob excerpt.book_id)
@@ -33,27 +46,25 @@ CREATE TABLE IF NOT EXISTS questions (
     excerpt_id  BIGINT REFERENCES excerpts(id) ON DELETE CASCADE,
     payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
     difficulty  SMALLINT,
-    is_active   BOOLEAN NOT NULL DEFAULT true,
+    is_active   BOOLEAN NOT NULL DEFAULT true,  -- o'chirish o'rniga false qiling (eski raundlar buzilmaydi)
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS questions_type_active_idx ON questions(type) WHERE is_active;
-CREATE UNIQUE INDEX IF NOT EXISTS questions_excerpt_type_uq ON questions(excerpt_id, type) WHERE excerpt_id IS NOT NULL;
 
--- O'yinchilar (ro'yxatdan o'tgan foydalanuvchilar)
+-- O'yinchilar. Parolning o'zi saqlanmaydi: faqat scrypt xeshi (tasodifiy tuz bilan).
 CREATE TABLE IF NOT EXISTS players (
     id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     first_name     TEXT NOT NULL,
     last_name      TEXT NOT NULL,
     phone          TEXT NOT NULL UNIQUE,     -- +998XXXXXXXXX ko'rinishida
-    email          TEXT NOT NULL UNIQUE,     -- kichik harflarda
-    login          TEXT NOT NULL UNIQUE,     -- kichik harflarda, a-z 0-9 _ .
-    password_hash  TEXT NOT NULL,            -- scrypt$N$r$p$tuz$xesh (parolning o'zi saqlanmaydi)
+    email          TEXT NOT NULL UNIQUE,     -- kichik harflarda (tasdiqlanmaydi)
+    login          TEXT NOT NULL,            -- kichik harflarda, a-z 0-9 _ . (yagonaligi 3-bo'limdagi indeksda)
+    password_hash  TEXT NOT NULL,            -- scrypt$N$r$p$tuz$xesh
     failed_logins  SMALLINT NOT NULL DEFAULT 0,
-    locked_until   TIMESTAMPTZ,
+    locked_until   TIMESTAMPTZ,              -- ketma-ket xato urinishlardan so'ng vaqtincha blok
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Sessiyalar (cookie'dagi tokenning xeshi)
+-- Sessiyalar (cookie'dagi tokenning faqat SHA-256 xeshi)
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash  TEXT PRIMARY KEY,
     player_id   UUID NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -71,8 +82,6 @@ CREATE TABLE IF NOT EXISTS rounds (
     started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at  TIMESTAMPTZ
 );
-CREATE INDEX IF NOT EXISTS rounds_player_idx ON rounds(player_id);
-CREATE INDEX IF NOT EXISTS rounds_leaderboard_idx ON rounds(mode, score DESC) WHERE finished_at IS NOT NULL;
 
 -- Raunddagi har bir savol: berilgan variantlar va o'yinchi javobi
 CREATE TABLE IF NOT EXISTS round_items (
@@ -87,3 +96,87 @@ CREATE TABLE IF NOT EXISTS round_items (
     answered_at  TIMESTAMPTZ,
     PRIMARY KEY (round_id, position)
 );
+
+
+-- ---------------------------------------------------------------------
+-- 2. Avvalgi sxemalardan yangilash (yangi bazada hech narsa qilmaydi)
+-- ---------------------------------------------------------------------
+
+-- 2a. Email-kodli avtorizatsiyadan login/parolga o'tish.
+--     Eski akkauntlarda parol yo'q — ular kira olmaydi va telefon/emailni band qilib turadi,
+--     shuning uchun o'chiriladi (ularning raundlari ham). Bu faqat ishga tushirishdan oldingi sinov bazasiga tegishli.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS login TEXT;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS failed_logins SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+DELETE FROM players WHERE password_hash IS NULL OR login IS NULL;
+ALTER TABLE players ALTER COLUMN login SET NOT NULL;
+ALTER TABLE players ALTER COLUMN password_hash SET NOT NULL;
+ALTER TABLE players DROP COLUMN IF EXISTS email_verified_at;
+DROP TABLE IF EXISTS login_codes;
+
+-- 2b. Login yagonaligi: 3-bo'limdagi players_login_uq indeksiga o'tkaziladi (dublikat indeks bo'lmasin).
+ALTER TABLE players DROP CONSTRAINT IF EXISTS players_login_key;
+
+-- 2c. Parchalar: matn bo'yicha UNIQUE cheklovi o'rniga md5 indeksi (uzun matnlar uchun).
+ALTER TABLE excerpts DROP CONSTRAINT IF EXISTS excerpts_book_id_text_key;
+
+
+-- ---------------------------------------------------------------------
+-- 3. Indekslar
+-- ---------------------------------------------------------------------
+
+CREATE INDEX IF NOT EXISTS excerpts_book_idx ON excerpts(book_id);
+CREATE UNIQUE INDEX IF NOT EXISTS excerpts_book_text_md5_uq ON excerpts(book_id, md5(text));
+
+CREATE INDEX IF NOT EXISTS questions_type_active_idx ON questions(type) WHERE is_active;
+CREATE UNIQUE INDEX IF NOT EXISTS questions_excerpt_type_uq ON questions(excerpt_id, type) WHERE excerpt_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS players_login_uq ON players(login);
+CREATE INDEX IF NOT EXISTS sessions_player_idx ON sessions(player_id);   -- chiqish / parol o'zgartirishda
+CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at); -- eskirganlarini tozalash
+
+DROP INDEX IF EXISTS rounds_player_idx;  -- eski (faqat player_id) indeks, quyidagisi uni qoplaydi
+CREATE INDEX IF NOT EXISTS rounds_player_recent_idx ON rounds(player_id, finished_at DESC);  -- profil: so'nggi raundlar
+CREATE INDEX IF NOT EXISTS rounds_leaderboard_idx ON rounds(mode, score DESC) WHERE finished_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS round_items_question_idx ON round_items(question_id);
+
+
+-- ---------------------------------------------------------------------
+-- 4. Ma'lumot to'g'riligi cheklovlari (ilova ham tekshiradi; bu — oxirgi himoya chizig'i)
+-- ---------------------------------------------------------------------
+-- NOT VALID: mavjud qatorlarni tekshirmasdan qo'shiladi (eski bazada qayta ishga tushirish yiqilmasin),
+-- yangi va o'zgartirilgan qatorlar esa albatta tekshiriladi.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'players_phone_format') THEN
+        ALTER TABLE players ADD CONSTRAINT players_phone_format CHECK (phone ~ '^\+998[0-9]{9}$') NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'players_login_format') THEN
+        ALTER TABLE players ADD CONSTRAINT players_login_format CHECK (login ~ '^[a-z0-9_.]{3,30}$') NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'players_email_lower') THEN
+        ALTER TABLE players ADD CONSTRAINT players_email_lower CHECK (email = lower(email)) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'players_failed_logins_nonneg') THEN
+        ALTER TABLE players ADD CONSTRAINT players_failed_logins_nonneg CHECK (failed_logins >= 0) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rounds_score_range') THEN
+        ALTER TABLE rounds ADD CONSTRAINT rounds_score_range CHECK (score >= 0 AND score <= total) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_type_known') THEN
+        ALTER TABLE questions ADD CONSTRAINT questions_type_known CHECK (type IN ('excerpt_book', 'mcq')) NOT VALID;
+    END IF;
+END $$;
+
+
+-- ---------------------------------------------------------------------
+-- 5. Xizmat funksiyasi: eskirgan sessiyalarni tozalash
+-- ---------------------------------------------------------------------
+-- Ilova kirishda o'yinchining eskirgan sessiyalarini o'zi o'chiradi; to'liq tozalash uchun
+-- vaqti-vaqti bilan:  SELECT cleanup_expired_sessions();
+CREATE OR REPLACE FUNCTION cleanup_expired_sessions() RETURNS integer
+LANGUAGE sql AS $$
+    WITH d AS (DELETE FROM sessions WHERE expires_at < now() RETURNING 1)
+    SELECT count(*)::int FROM d;
+$$;
