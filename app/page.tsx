@@ -35,13 +35,12 @@ export default function Home() {
         <HeroSlides />
         <div className="hero-inner">
           <h1 className="hero-title">Kitobxon</h1>
-          <span className="pill-white">Parchadan kitobni toping</span>
+          <span className="pill-white">Tanlovlarga muvaffaqiyat bilan tayyorlaning!</span>
           <p className="hero-lead">
-            Kitobxonlik tanlovi platformasi. Sizga kitobdan bir parcha ko&apos;rsatiladi, siz esa u qaysi asardan
-            ekanini topasiz. Qancha ko&apos;p o&apos;qigan bo&apos;lsangiz, shuncha yuqori ball!
+            Kitobxonlik tanlovi platformasi. O&apos;qigan kitoblaringiz bo&apos;yicha bilimingizni sinang!
           </p>
           <div className="row center-row">
-            <Link href={go("/play")} className="btn lime lg">Tanlovda qatnashish</Link>
+            <Link href={go("/play")} className="btn lime lg">Bilimingizni sinash</Link>
             {player && <span className="hero-hello">Xush kelibsiz, {player.first_name}!</span>}
           </div>
         </div>
