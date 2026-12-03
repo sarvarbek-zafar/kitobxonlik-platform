@@ -18,7 +18,7 @@ function feedbackText(r: AnswerResult & { chosen: number | null; typed?: string 
   return `✗ Noto'g'ri. To'g'ri javob: ${title}`;
 }
 
-export default function Game({ mode, focus = false }: { mode: Mode; focus?: boolean }) {
+export default function Game({ mode, focus = false, list }: { mode: Mode; focus?: boolean; list?: string }) {
   const [round, setRound] = useState<Round | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pos, setPos] = useState(0);
@@ -41,7 +41,7 @@ export default function Game({ mode, focus = false }: { mode: Mode; focus?: bool
     setTyped("");
     setError(null);
     api
-      .createRound(mode, focus)
+      .createRound(mode, focus, list)
       .then((r) => {
         if (cancelled) return;
         setRound(r);
@@ -51,7 +51,7 @@ export default function Game({ mode, focus = false }: { mode: Mode; focus?: bool
     return () => {
       cancelled = true;
     };
-  }, [mode, focus, attempt]);
+  }, [mode, focus, list, attempt]);
 
   const typedRef = useRef("");
   typedRef.current = typed;

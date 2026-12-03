@@ -108,7 +108,7 @@ export function ListChooserModal({ onClose }: { onClose: () => void }) {
 export default function ListGate({ children }: { children: React.ReactNode }) {
   const { player } = useAuth();
   const router = useRouter();
-  const needs = !!player && !player.list_code;
+  const needs = !!player && !player.list_code && player.role !== "admin";
 
   useEffect(() => {
     if (needs) router.replace("/?toifa=1");

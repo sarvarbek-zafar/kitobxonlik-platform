@@ -30,7 +30,7 @@ const steps = [
 export default function Home() {
   const { player } = useAuth();
   const go = (path: string) => (player ? path : `/kirish?next=${encodeURIComponent(path)}`);
-  const needsList = !!player && !player.list_code;
+  const needsList = !!player && !player.list_code && player.role !== "admin"; // admin toifaga bog'lanmaydi
   const [chooser, setChooser] = useState(false);
 
   // Toifasi tanlanmagan foydalanuvchiga bosh sahifada bir martalik tanlov oynasi ochiladi

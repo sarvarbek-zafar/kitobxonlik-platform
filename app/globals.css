@@ -448,3 +448,4 @@ input[type="file"] { padding: 10px; }
 .modal .page-title { margin: 0; font-size: clamp(1.4rem, 3vw, 2rem); }
 .modal .list-picker { grid-template-columns: repeat(2, 1fr); }
 @media (max-width: 480px) { .modal .list-picker { grid-template-columns: 1fr; } }
+.admin-list { max-width: 420px; }

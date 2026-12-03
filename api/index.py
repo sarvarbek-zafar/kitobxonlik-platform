@@ -74,6 +74,7 @@ class ChangePasswordIn(BaseModel):
 class RoundIn(BaseModel):
     mode: Literal["practice", "timed"] = "practice"
     focus: bool = False  # "Xatolar ustida ishlash": ko'proq zaif asarlardan
+    list_code: str | None = Field(default=None, max_length=20)  # faqat admin: istalgan toifani sinab ko'rish
 
 
 class AnswerIn(BaseModel):
@@ -478,6 +479,11 @@ def create_round(body: RoundIn, request: Request):
     with db() as conn:
         player = current_player(request, conn)
         lc = player["list_code"]
+        if player["role"] == "admin":
+            # Admin toifaga bog'lanmaydi: istalgan ro'yxatni sinab ko'radi (ko'rsatilmasa — o'zinikini yoki "oila")
+            lc = body.list_code or lc or "oila"
+            if not conn.execute("SELECT 1 FROM book_lists WHERE code = %s", (lc,)).fetchone():
+                raise HTTPException(422, "Noma'lum toifa")
         if not lc:
             raise HTTPException(409, LIST_REQUIRED)
         # Variantlar va savollar faqat o'yinchi toifasi ro'yxatidagi faol kitoblardan

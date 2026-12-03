@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AdminListSelect from "@/components/AdminListSelect";
 import ListGate from "@/components/ListGate";
 import RequireAuth from "@/components/RequireAuth";
 import { MODES, MODE_ORDER, TASK_TITLE } from "@/lib/modes";
@@ -6,8 +7,9 @@ import Game from "./Game";
 
 export const metadata = { title: "Parchani toping — Kitobxon" };
 
-export default async function PlayPage({ searchParams }: { searchParams: Promise<{ mode?: string; focus?: string }> }) {
-  const { mode, focus } = await searchParams;
+export default async function PlayPage({ searchParams }: { searchParams: Promise<{ mode?: string; focus?: string; list?: string }> }) {
+  const { mode, focus, list } = await searchParams;
+  const listQ = list && /^[a-z0-9_]{1,20}$/.test(list) ? list : undefined; // faqat admin uchun ishlatiladi
   const isFocus = focus === "1";
   if (mode !== "timed" && mode !== "practice") {
     return (
@@ -22,11 +24,12 @@ export default async function PlayPage({ searchParams }: { searchParams: Promise
                 : "Toifangiz ro'yxatidagi kitoblardan 10 ta parcha beriladi."}{" "}
               Javob berish usulini tanlang:
             </p>
+            <AdminListSelect value={listQ} />
             <div className="grid-2">
               {MODE_ORDER.map((m) => (
                 <Link
                   key={m}
-                  href={`/play?mode=${m}${isFocus ? "&focus=1" : ""}`}
+                  href={`/play?mode=${m}${isFocus ? "&focus=1" : ""}${listQ ? `&list=${listQ}` : ""}`}
                   className={`panel mode-card link-card${m === "timed" ? " featured" : ""}`}
                 >
                   <h3>
@@ -48,7 +51,7 @@ export default async function PlayPage({ searchParams }: { searchParams: Promise
   return (
     <RequireAuth>
       <ListGate>
-        <Game key={`${mode}-${isFocus}`} mode={mode} focus={isFocus} />
+        <Game key={`${mode}-${isFocus}-${listQ}`} mode={mode} focus={isFocus} list={listQ} />
       </ListGate>
     </RequireAuth>
   );

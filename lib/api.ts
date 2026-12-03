@@ -83,7 +83,7 @@ export const api = {
   logout: () => call<{ ok: boolean }>("/auth/logout", post()),
   stats: () => call<Stats>("/me/stats"),
 
-  createRound: (mode: Mode, focus = false) => call<Round>("/rounds", post({ mode, focus })),
+  createRound: (mode: Mode, focus = false, list_code?: string) => call<Round>("/rounds", post({ mode, focus, list_code })),
   answer: (roundId: string, b: { position: number; book_id?: number; text?: string; time_ms: number }) =>
     call<AnswerResult>(`/rounds/${roundId}/answer`, post(b)),
   finish: (roundId: string) => call<{ score: number; total: number; mode: Mode }>(`/rounds/${roundId}/finish`, post()),
