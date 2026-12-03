@@ -128,7 +128,11 @@ function Profile() {
           <p className="muted small">@{player.login} · {player.email} · {player.phone}</p>
           <p className="small">
             Toifa:{" "}
-            {player.list_code ? (
+            {player.role === "admin" && !player.list_code ? (
+              <>
+                <b>admin — barcha toifalar</b> <span className="muted">(«Parchani toping»da istalganini tanlaysiz)</span> ·{" "}
+              </>
+            ) : player.list_code ? (
               <>
                 <b>{listLabel(lists?.find((l) => l.code === player.list_code))}</b>{" "}
                 <span className="muted">· o&apos;zgartirish uchun admin bilan bog&apos;laning ·</span>{" "}
