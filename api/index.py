@@ -22,8 +22,8 @@ from pydantic import BaseModel, Field
 
 ROUND_SIZE = 10
 OPTIONS_PER_QUESTION = 4
-TIMED_LIMIT_MS = 30_000     # vaqtli raundda bitta savolga 30 soniya
-PRACTICE_LIMIT_MS = 75_000  # mashqda bitta parchaga 75 soniya (javob yozib kiritiladi)
+TIMED_LIMIT_MS = 45_000     # test: bitta savolga 45 soniya
+PRACTICE_LIMIT_MS = 90_000  # yozma javob: bitta parchaga 90 soniya
 
 SESSION_COOKIE = "kx_session"
 SESSION_DAYS = 30

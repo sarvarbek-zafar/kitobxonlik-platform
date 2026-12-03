@@ -90,12 +90,12 @@ export default function Home() {
             <Link href={go("/play?mode=timed")} className="num-item">
               <span className="num-thumb" style={{ backgroundImage: "url(/images/tepalik-uylar-sm.webp)" }} />
               <span className="num">01.</span>
-              <span><b>Mashq · Test</b><small>4 ta variant, har parchaga 30 soniya</small></span>
+              <span><b>Mashq · Test</b><small>4 ta variant, har parchaga 45 soniya</small></span>
             </Link>
             <Link href={go("/play?mode=practice")} className="num-item">
               <span className="num-thumb" style={{ backgroundImage: "url(/images/kuz-orman-sm.webp)" }} />
               <span className="num">02.</span>
-              <span><b>Mashq · Yozma javob</b><small>Asar nomini o&apos;zingiz yozasiz, 75 soniya</small></span>
+              <span><b>Mashq · Yozma javob</b><small>Asar nomini o&apos;zingiz yozasiz, 90 soniya</small></span>
             </Link>
             <Link href="/leaderboard" className="num-item">
               <span className="num-thumb" style={{ backgroundImage: "url(/images/bugdoy-sm.webp)" }} />

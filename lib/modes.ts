@@ -7,14 +7,14 @@ export const MODES: Record<Mode, { label: string; icon: string; seconds: number;
   timed: {
     label: "Test",
     icon: "☑️",
-    seconds: 30,
-    desc: "4 ta variantdan to'g'risini tanlaysiz. Har parchaga 30 soniya.",
+    seconds: 45,
+    desc: "4 ta variantdan to'g'risini tanlaysiz. Har parchaga 45 soniya.",
   },
   practice: {
     label: "Yozma javob",
     icon: "✍️",
-    seconds: 75,
-    desc: "Variantlar berilmaydi: asar nomini o'zingiz yozasiz. Har parchaga 75 soniya. Chala nom, katta-kichik harf va kichik imlo xatolari hisobga olinadi.",
+    seconds: 90,
+    desc: "Variantlar berilmaydi: asar nomini o'zingiz yozasiz. Har parchaga 90 soniya. Chala nom, katta-kichik harf va kichik imlo xatolari hisobga olinadi.",
   },
 };
 
