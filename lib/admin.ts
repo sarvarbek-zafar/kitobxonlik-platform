@@ -27,6 +27,8 @@ export type AdminExcerpt = {
   updated_at: string | null;
   is_active: boolean;
   question_id: number | null;
+  answer: string | null; // bo'lsa — parchadagi savolning javobi
+  answer_alts: string[] | null;
   asked: number;
   correct: number;
 };
@@ -96,6 +98,7 @@ export type ImportSummary = {
   header: string[];
   excerpt_col: number;
   title_col: number;
+  answer_col: number | null;
   rows: number;
   valid: number;
   skipped: { row: number; reason: string }[];
@@ -103,8 +106,10 @@ export type ImportSummary = {
   already_in_db: number;
   new_excerpts: number;
   new_books: number;
+  answers: number;
+  answers_updated: number;
   books: { title: string; new: boolean; excerpts: number; new_excerpts: number; similar?: string[] }[];
-  sample: { row: number; title: string; text: string }[];
+  sample: { row: number; title: string; text: string; answer: string | null }[];
   committed: boolean;
 };
 
@@ -136,8 +141,8 @@ export const admin = {
 
   excerpts: (p: { q?: string; book_id?: number | null; status?: string; page?: number }) =>
     call<Paged<AdminExcerpt>>(`/admin/excerpts${qs(p)}`),
-  createExcerpt: (b: { book_id: number; text: string }) => call<AdminExcerpt>("/admin/excerpts", json("POST", b)),
-  updateExcerpt: (id: number, b: { book_id?: number; text?: string; is_active?: boolean }) =>
+  createExcerpt: (b: { book_id: number; text: string; answer?: string }) => call<AdminExcerpt>("/admin/excerpts", json("POST", b)),
+  updateExcerpt: (id: number, b: { book_id?: number; text?: string; answer?: string; is_active?: boolean }) =>
     call<AdminExcerpt>(`/admin/excerpts/${id}`, json("PATCH", b)),
   deleteExcerpt: (id: number) => call<{ ok: boolean }>(`/admin/excerpts/${id}`, json("DELETE")),
 

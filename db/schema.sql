@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS excerpts (
 );
 
 -- Umumiy savollar jadvali: yangi savol turlari migratsiyasiz qo'shiladi.
---   type = 'excerpt_book' -> payload {}  (to'g'ri javob excerpt.book_id)
+--   type = 'excerpt_book'   -> payload {}  (to'g'ri javob excerpt.book_id)
+--   type = 'excerpt_answer' -> payload {"answer": "Tangribaliq", "alts": ["..."]}
+--                              (parcha ichidagi savolga javob; faqat yozma javobda, kitob — excerpt.book_id)
 --   type = 'mcq'          -> payload {"question": "...", "options": [...], "answer": 0}  (keyingi fazalar)
 CREATE TABLE IF NOT EXISTS questions (
     id          BIGSERIAL PRIMARY KEY,
@@ -226,8 +228,18 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'players_role_known') THEN
         ALTER TABLE players ADD CONSTRAINT players_role_known CHECK (role IN ('user', 'admin')) NOT VALID;
     END IF;
+    -- 'excerpt_answer' qo'shilgan: eski cheklov (unda bu tur yo'q) yangisi bilan almashtiriladi
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_type_known'
+               AND pg_get_constraintdef(oid) NOT LIKE '%excerpt_answer%') THEN
+        ALTER TABLE questions DROP CONSTRAINT questions_type_known;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_type_known') THEN
-        ALTER TABLE questions ADD CONSTRAINT questions_type_known CHECK (type IN ('excerpt_book', 'mcq')) NOT VALID;
+        ALTER TABLE questions ADD CONSTRAINT questions_type_known
+            CHECK (type IN ('excerpt_book', 'excerpt_answer', 'mcq')) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_answer_payload') THEN
+        ALTER TABLE questions ADD CONSTRAINT questions_answer_payload
+            CHECK (type <> 'excerpt_answer' OR coalesce(payload->>'answer', '') <> '') NOT VALID;
     END IF;
 END $$;
 
@@ -242,3 +254,71 @@ LANGUAGE sql AS $$
     WITH d AS (DELETE FROM sessions WHERE expires_at < now() RETURNING 1)
     SELECT count(*)::int FROM d;
 $$;
+
+
+-- ---------------------------------------------------------------------
+-- 6. Bir martalik tuzatish: "Javob (Kitob)" nomi bilan import qilingan parchalar
+-- ---------------------------------------------------------------------
+-- Avvalgi import "Tangribaliq (Botir Tangriqut)" katagini butunligicha KITOB NOMI deb saqlagan.
+-- Bunday soxta "kitob"ning parchalari haqiqiy kitobga ("Botir Tangriqut") ko'chiriladi va
+-- savol turi 'excerpt_answer' (javob: "Tangribaliq") bo'ladi; bo'shab qolgan soxta kitob o'chiriladi.
+-- Faqat BARCHA parchalari savolga o'xshagan ("____" yoki "... toping!") kitoblarga tegadi,
+-- shuning uchun "Asar (qissa)" kabi oddiy nomlar o'zgarmaydi. Qayta ishga tushirish xavfsiz.
+DO $$
+DECLARE
+    fb      RECORD;
+    parts   TEXT[];
+    tkey    TEXT;
+    target  BIGINT;
+    n_books INT := 0;
+    n_q     INT := 0;
+    cnt     INT;
+BEGIN
+    FOR fb IN
+        SELECT b.id, btrim(r.m[1]) AS ans, btrim(r.m[2]) AS inner_title
+        FROM books b CROSS JOIN LATERAL regexp_match(b.title, '^\s*(.+?)\s*\(([^()]+)\)\s*$') AS r(m)
+        WHERE r.m IS NOT NULL
+          AND EXISTS (SELECT 1 FROM excerpts e WHERE e.book_id = b.id)
+          AND NOT EXISTS (SELECT 1 FROM excerpts e WHERE e.book_id = b.id AND e.text !~* '_{2,}|toping\s*[!?.]')
+    LOOP
+        -- kitob kaliti: api/index.py dagi title_key() bilan bir xil
+        tkey := btrim(regexp_replace(regexp_replace(lower(fb.inner_title), '[«»"“”„''‘’`ʻʼ]', '', 'g'), '\s+', ' ', 'g'), ' .');
+        SELECT id INTO target FROM books
+         WHERE id <> fb.id
+           AND (title_key = tkey OR EXISTS (
+                SELECT 1 FROM unnest(aliases) a
+                 WHERE btrim(regexp_replace(regexp_replace(lower(a), '[«»"“”„''‘’`ʻʼ]', '', 'g'), '\s+', ' ', 'g'), ' .') = tkey))
+         ORDER BY (title_key = tkey) DESC, id LIMIT 1;
+        IF target IS NULL THEN
+            INSERT INTO books (title, title_key) VALUES (fb.inner_title, tkey) RETURNING id INTO target;
+        END IF;
+        -- soxta kitob qaysi toifa ro'yxatlarida bo'lsa, haqiqiysi ham o'sha ro'yxatlarda bo'lsin
+        INSERT INTO book_list_items (list_code, book_id)
+             SELECT list_code, target FROM book_list_items WHERE book_id = fb.id
+        ON CONFLICT DO NOTHING;
+
+        parts := ARRAY(SELECT btrim(x) FROM regexp_split_to_table(fb.ans, '\s*[/;]\s*') AS x WHERE btrim(x) <> '');
+        UPDATE questions q
+           SET type = 'excerpt_answer',
+               payload = jsonb_build_object('answer', parts[1], 'alts', to_jsonb(coalesce(parts[2:], '{}'::text[])))
+          FROM excerpts e
+         WHERE q.excerpt_id = e.id AND e.book_id = fb.id AND q.type = 'excerpt_book'
+           AND NOT EXISTS (SELECT 1 FROM excerpts d WHERE d.book_id = target AND md5(d.text) = md5(e.text));
+        GET DIAGNOSTICS cnt = ROW_COUNT;
+        n_q := n_q + cnt;
+        UPDATE excerpts e SET book_id = target, updated_at = now()
+         WHERE e.book_id = fb.id
+           AND NOT EXISTS (SELECT 1 FROM excerpts d WHERE d.book_id = target AND md5(d.text) = md5(e.text));
+        -- o'ynalgan raundlar statistikasi ham haqiqiy kitobga o'tadi
+        UPDATE round_items SET correct = target WHERE correct = fb.id;
+        UPDATE round_items SET chosen = target WHERE chosen = fb.id;
+        IF NOT EXISTS (SELECT 1 FROM excerpts WHERE book_id = fb.id) THEN
+            DELETE FROM books WHERE id = fb.id;
+            n_books := n_books + 1;
+        END IF;
+        target := NULL;
+    END LOOP;
+    IF n_q > 0 OR n_books > 0 THEN
+        RAISE NOTICE 'Javobli savolga aylantirildi: % ta parcha; o''chirilgan soxta kitoblar: %', n_q, n_books;
+    END IF;
+END $$;

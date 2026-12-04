@@ -68,7 +68,8 @@ function ExcerptImport() {
         <>
           {sum.committed ? (
             <div className="notice">
-              ✓ Saqlandi: {sum.new_books} ta yangi kitob, {sum.new_excerpts} ta yangi parcha. Ular o&apos;yinga darhol qo&apos;shildi.{" "}
+              ✓ Saqlandi: {sum.new_books} ta yangi kitob, {sum.new_excerpts} ta yangi parcha
+              {sum.answers_updated > 0 ? `, ${sum.answers_updated} ta parchaga javob qo'shildi` : ""}. Ular o&apos;yinga darhol qo&apos;shildi.{" "}
               <Link href="/admin/parchalar" className="link">Parchalarni ko&apos;rish →</Link>
             </div>
           ) : (
@@ -96,6 +97,14 @@ function ExcerptImport() {
             <div className="panel stat"><span className="stat-n">{sum.already_in_db}</span><span>Bazada bor</span><span className="muted small">qayta qo&apos;shilmaydi</span></div>
             <div className="panel stat"><span className="stat-n">{sum.skipped_count}</span><span>O&apos;tkazib yuboriladi</span></div>
           </div>
+          {sum.answers > 0 && (
+            <div className="notice">
+              {sum.answers} ta qatorda parcha ichidagi savolga javob topildi
+              {sum.answer_col === null ? " («Javob (Kitob)» ko'rinishidan ajratildi)" : ` («${sum.header[sum.answer_col]}» ustunidan)`}.
+              Bunday savollarda o&apos;yinchi kitob nomini emas, javobni yozadi; ular faqat yozma javob rejimida chiqadi.
+              {sum.answers_updated > 0 && ` Bazadagi ${sum.answers_updated} ta parchaga javob qo'shiladi.`}
+            </div>
+          )}
 
           <div className="panel">
             <h2 className="h3">Kitoblar</h2>
@@ -138,7 +147,11 @@ function ExcerptImport() {
               <h2 className="h3">Namuna (tozalangan holda)</h2>
               <ul className="plain-list">
                 {sum.sample.map((s) => (
-                  <li key={s.row}><b>{s.title}</b> <span className="muted small">({s.row}-qator)</span><div className="muted small">{s.text}…</div></li>
+                  <li key={s.row}>
+                    <b>{s.title}</b> <span className="muted small">({s.row}-qator)</span>
+                    {s.answer && <> · Javob: <b>{s.answer}</b></>}
+                    <div className="muted small">{s.text}…</div>
+                  </li>
                 ))}
               </ul>
             </div>
@@ -146,8 +159,10 @@ function ExcerptImport() {
 
           {!sum.committed && (
             <div className="row">
-              <button className="btn primary" disabled={busy || sum.new_excerpts === 0} onClick={commit}>
-                {sum.new_excerpts === 0 ? "Yangi parcha yo'q" : `Saqlash: ${sum.new_excerpts} ta parcha`}
+              <button className="btn primary" disabled={busy || sum.new_excerpts + sum.answers_updated === 0} onClick={commit}>
+                {sum.new_excerpts + sum.answers_updated === 0
+                  ? "Yangi parcha yo'q"
+                  : `Saqlash: ${sum.new_excerpts} ta parcha${sum.answers_updated ? `, ${sum.answers_updated} ta javob` : ""}`}
               </button>
             </div>
           )}

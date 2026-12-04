@@ -449,6 +449,48 @@ def judge_answer(answer: str, correct_id: int, books: dict[int, str | list[str]]
     return True, {3: "exact", 2: "typo", 1: "partial"}[mine[0]]
 
 
+# ---------- Parchadagi savolga javob (ism, joy nomi va h.k.) ----------
+# Kitob nomidan farqli: chala javob qabul qilinmaydi ("Tangri" != "Tangribaliq"),
+# faqat katta-kichik harf, apostrof/tire/bo'shliq va uzunlikka qarab 1–3 harf xatosi kechiriladi.
+
+def answer_match(answer: str, targets: list[str]) -> str | None:
+    """'exact' | 'typo' | None. targets — to'g'ri javob va uning muqobil yozilishlari."""
+    a = norm_title(answer).replace(" ", "")
+    if not a:
+        return None
+    best = None
+    for t in targets:
+        for v in {norm_title(t), norm_title(_PARENS_RE.sub(" ", t))}:
+            v = v.replace(" ", "")
+            if not v:
+                continue
+            if a == v:
+                return "exact"
+            if _lev(a, v, _tol(len(v))) <= _tol(len(v)):
+                best = "typo"
+    return best
+
+
+ANSWER_SPLIT_RE = re.compile(r"\s*[/;]\s*")           # "U-Di / Udi" -> ikki yozilish
+ANSWER_CELL_RE = re.compile(r"^\s*(.+?)\s*\(([^()]+)\)\s*$")  # "Tangribaliq (Botir Tangriqut)"
+QUESTION_TEXT_RE = re.compile(r"_{2,}|\btoping\s*[!?.]", re.I)  # parcha ichida savol/tushirib qoldirilgan joy
+
+
+def answer_payload(answer: str) -> dict | None:
+    parts = [p.strip() for p in ANSWER_SPLIT_RE.split(answer.strip()) if p.strip()]
+    parts = [p[:200] for p in parts][:10]
+    if not parts:
+        return None
+    return {"answer": parts[0], "alts": parts[1:]}
+
+
+def payload_targets(payload: dict) -> list[str]:
+    return [payload.get("answer") or "", *(payload.get("alts") or [])]
+
+
+QUESTION_TYPES = ("excerpt_book", "excerpt_answer")  # har bir parchada ulardan faqat bittasi bo'ladi
+
+
 # ---------- O'yin ----------
 
 LIST_REQUIRED = "Avval tanlov va toifangizni tanlang"
@@ -496,10 +538,12 @@ def create_round(body: RoundIn, request: Request):
             raise HTTPException(409, "Bu toifa ro'yxatida hali yetarli kitob yo'q. Admin katalogni yuklashi kerak.")
         titles = {b["id"]: b["title"] for b in books}
 
-        pool_sql = """SELECT q.id, e.text, e.book_id
+        # Test rejimida faqat "qaysi asardan" savollari; yozma javobda ikkala tur aralash keladi.
+        types = ["excerpt_book"] if body.mode == "timed" else list(QUESTION_TYPES)
+        pool_sql = """SELECT q.id, q.type, e.text, e.book_id
                FROM questions q JOIN excerpts e ON e.id = q.excerpt_id JOIN books b ON b.id = e.book_id
                JOIN book_list_items i ON i.book_id = b.id AND i.list_code = %(l)s
-               WHERE q.type = 'excerpt_book' AND q.is_active AND b.is_active
+               WHERE q.type = ANY(%(types)s) AND q.is_active AND b.is_active
                  AND (%(only)s::bigint[] IS NULL OR e.book_id = ANY(%(only)s))
                  AND NOT (q.id = ANY(%(skip)s))
                ORDER BY random() LIMIT %(n)s"""
@@ -508,9 +552,9 @@ def create_round(body: RoundIn, request: Request):
             weak = [w["id"] for w in weak_books(conn, player["id"], lc)]
             if not weak:
                 raise HTTPException(409, "Hali xato qilgan asarlaringiz yo'q — avval oddiy raund o'ynang.")
-            qs = conn.execute(pool_sql, {"l": lc, "only": weak, "skip": [], "n": round(ROUND_SIZE * FOCUS_SHARE)}).fetchall()
+            qs = conn.execute(pool_sql, {"l": lc, "types": types, "only": weak, "skip": [], "n": round(ROUND_SIZE * FOCUS_SHARE)}).fetchall()
         qs += conn.execute(
-            pool_sql, {"l": lc, "only": None, "skip": [q["id"] for q in qs], "n": ROUND_SIZE - len(qs)}
+            pool_sql, {"l": lc, "types": types, "only": None, "skip": [q["id"] for q in qs], "n": ROUND_SIZE - len(qs)}
         ).fetchall()
         random.shuffle(qs)
         if not qs:
@@ -538,6 +582,7 @@ def create_round(body: RoundIn, request: Request):
             )
             items.append({
                 "position": pos,
+                "kind": "answer" if q["type"] == "excerpt_answer" else "book",  # kitob nomi ko'rsatilmaydi
                 "excerpt": q["text"],
                 "options": [{"book_id": o, "title": titles[o]} for o in options],
             })
@@ -556,10 +601,12 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
     with db() as conn:
         player = current_player(request, conn)
         item = conn.execute(
-            """SELECT ri.options, ri.correct, ri.answered_at, r.mode, r.finished_at, r.list_code, b.title AS correct_title
+            """SELECT ri.options, ri.correct, ri.answered_at, r.mode, r.finished_at, r.list_code, b.title AS correct_title,
+                      q.type AS qtype, q.payload
                FROM round_items ri
                JOIN rounds r ON r.id = ri.round_id
                JOIN books b ON b.id = ri.correct
+               JOIN questions q ON q.id = ri.question_id
                WHERE ri.round_id = %s AND ri.position = %s AND r.player_id = %s""",
             (round_id, body.position, player["id"]),
         ).fetchone()
@@ -576,6 +623,13 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
                 raise HTTPException(400, "Noto'g'ri variant")
             chosen = body.book_id
             is_correct = chosen == item["correct"] and not late
+        elif item["qtype"] == "excerpt_answer":
+            # Parchadagi savol: javob kitob nomi bilan emas, savolning o'z javobi bilan solishtiriladi
+            text = (body.text or "").strip()
+            m = answer_match(text, payload_targets(item["payload"])) if text else None
+            match = m or ("empty" if not text else "wrong")
+            chosen = item["correct"] if m else None
+            is_correct = bool(m) and not late
         else:
             text = (body.text or "").strip()
             # Javob shu toifa ro'yxatidagi kitoblar (rasmiy nom + muqobil nomlar) bilan solishtiriladi
@@ -606,7 +660,9 @@ def answer(round_id: UUID, body: AnswerIn, request: Request):
         "late": late,
         "match": match,  # mashqda: exact | typo | partial | ambiguous | wrong | empty
         "correct_book_id": item["correct"],
-        "correct_title": item["correct_title"],
+        "kind": "answer" if item["qtype"] == "excerpt_answer" else "book",
+        # javobli savolda — savolning javobi (kitob nomi emas)
+        "correct_title": item["payload"].get("answer") if item["qtype"] == "excerpt_answer" else item["correct_title"],
     }
 
 
@@ -659,7 +715,7 @@ def lists():
                LEFT JOIN book_list_items i ON i.list_code = l.code
                LEFT JOIN books b ON b.id = i.book_id
                LEFT JOIN excerpts e ON e.book_id = i.book_id
-               LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type = 'excerpt_book'
+               LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type IN ('excerpt_book', 'excerpt_answer')
                GROUP BY l.code ORDER BY l.sort"""
         ).fetchall()
     return {"rows": rows}
@@ -696,7 +752,7 @@ def catalog(list_code: str = Query("oila", alias="list", max_length=20)):
                FROM book_list_items i
                JOIN books b ON b.id = i.book_id
                LEFT JOIN excerpts e ON e.book_id = b.id
-               LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type = 'excerpt_book'
+               LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type IN ('excerpt_book', 'excerpt_answer')
                WHERE i.list_code = %s AND b.is_active
                GROUP BY b.id, i.position
                ORDER BY i.position NULLS LAST, b.title""",
@@ -960,8 +1016,8 @@ def admin_book_merge(book_id: int, body: MergeIn, request: Request):
             """SELECT se.id AS src_excerpt, sq.id AS src_q, dq.id AS dst_q
                FROM excerpts se
                JOIN excerpts de ON de.book_id = %s AND md5(de.text) = md5(se.text)
-               LEFT JOIN questions sq ON sq.excerpt_id = se.id AND sq.type = 'excerpt_book'
-               LEFT JOIN questions dq ON dq.excerpt_id = de.id AND dq.type = 'excerpt_book'
+               LEFT JOIN questions sq ON sq.excerpt_id = se.id AND sq.type IN ('excerpt_book', 'excerpt_answer')
+               LEFT JOIN questions dq ON dq.excerpt_id = de.id AND dq.type IN ('excerpt_book', 'excerpt_answer')
                WHERE se.book_id = %s""",
             (dst["id"], src["id"]),
         ).fetchall()
@@ -1017,10 +1073,12 @@ def admin_book_delete(book_id: int, request: Request):
 class ExcerptIn(BaseModel):
     book_id: int
     text: str = Field(min_length=1, max_length=20000)
+    answer: str | None = Field(default=None, max_length=500)  # bo'lsa — parchadagi savolning javobi
 
 
 class ExcerptPatch(BaseModel):
     book_id: int | None = None
+    answer: str | None = Field(default=None, max_length=500)  # "" — oddiy "qaysi asardan" savoliga qaytarish
     text: str | None = Field(default=None, min_length=1, max_length=20000)
     is_active: bool | None = None
 
@@ -1028,11 +1086,13 @@ class ExcerptPatch(BaseModel):
 EXCERPT_SELECT = """
     SELECT e.id, e.book_id, b.title AS book, e.text, e.source, e.created_at, e.updated_at,
            COALESCE(q.is_active, false) AS is_active, q.id AS question_id,
+           CASE WHEN q.type = 'excerpt_answer' THEN q.payload->>'answer' END AS answer,
+           CASE WHEN q.type = 'excerpt_answer' THEN q.payload->'alts' END AS answer_alts,
            (SELECT count(*) FROM round_items ri WHERE ri.question_id = q.id AND ri.answered_at IS NOT NULL) AS asked,
            (SELECT count(*) FROM round_items ri WHERE ri.question_id = q.id AND ri.is_correct) AS correct
     FROM excerpts e
     JOIN books b ON b.id = e.book_id
-    LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type = 'excerpt_book'
+    LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type IN ('excerpt_book', 'excerpt_answer')
 """
 
 
@@ -1072,7 +1132,7 @@ def admin_excerpts(request: Request, q: str | None = None, book_id: int | None =
         require_admin(request, conn)
         total = conn.execute(
             f"""SELECT count(*) AS n FROM excerpts e JOIN books b ON b.id = e.book_id
-                LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type = 'excerpt_book'
+                LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type IN ('excerpt_book', 'excerpt_answer')
                 WHERE {' AND '.join(where)}""",
             params,
         ).fetchone()["n"]
@@ -1095,8 +1155,13 @@ def admin_excerpt_create(body: ExcerptIn, request: Request):
             "INSERT INTO excerpts (book_id, text_raw, text, source) VALUES (%s, %s, %s, 'admin') RETURNING id",
             (book["id"], body.text, text),
         ).fetchone()["id"]
-        conn.execute("INSERT INTO questions (type, excerpt_id) VALUES ('excerpt_book', %s)", (eid,))
-        audit(conn, admin, "excerpt.create", "excerpt", eid, {"book": book["title"], "text": text[:120]})
+        pl = answer_payload(body.answer) if body.answer else None
+        conn.execute(
+            "INSERT INTO questions (type, excerpt_id, payload) VALUES (%s, %s, %s)",
+            ("excerpt_answer" if pl else "excerpt_book", eid, Jsonb(pl or {})),
+        )
+        audit(conn, admin, "excerpt.create", "excerpt", eid,
+              {"book": book["title"], "text": text[:120], **({"answer": pl["answer"]} if pl else {})})
         return _excerpt_or_404(conn, eid)
 
 
@@ -1126,6 +1191,23 @@ def admin_excerpt_update(excerpt_id: int, body: ExcerptPatch, request: Request):
                 "UPDATE excerpts SET book_id = %s, text = %s, updated_at = now() WHERE id = %s",
                 (new_book, new_text, excerpt_id),
             )
+        if body.answer is not None:
+            pl = answer_payload(body.answer)
+            old_ans = " / ".join([old["answer"], *(old["answer_alts"] or [])]) if old["answer"] else ""
+            new_ans = " / ".join(payload_targets(pl)) if pl else ""
+            if new_ans != old_ans:
+                if old["question_id"]:
+                    conn.execute(
+                        "UPDATE questions SET type = %s, payload = %s WHERE id = %s",
+                        ("excerpt_answer" if pl else "excerpt_book", Jsonb(pl or {}), old["question_id"]),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO questions (type, excerpt_id, payload) VALUES (%s, %s, %s)",
+                        ("excerpt_answer" if pl else "excerpt_book", excerpt_id, Jsonb(pl or {})),
+                    )
+                    old = _excerpt_or_404(conn, excerpt_id)
+                changes["answer"] = [old_ans, new_ans]
         if body.is_active is not None and body.is_active != old["is_active"]:
             if old["question_id"]:
                 conn.execute("UPDATE questions SET is_active = %s WHERE id = %s", (body.is_active, old["question_id"]))
@@ -1200,14 +1282,22 @@ async def admin_import(request: Request, commit: bool = False, excerpt_col: int 
     if not (0 <= ei < len(header) and 0 <= ti < len(header)) or ei == ti:
         raise HTTPException(422, "Parcha va asar nomi ustunlari to'g'ri tanlanmagan")
     source = re.sub(r"[^\w.\- ]", "", filename)[:100] or "import.xlsx"
+    # Ixtiyoriy "Javob" ustuni (parchadagi savolning javobi). Bo'lmasa, asar katagidagi
+    # "Javob (Kitob)" ko'rinishi taniladi: "Tangribaliq (Botir Tangriqut)".
+    ai = _col(header, "javob", "answer")
+    if ai in (ei, ti):
+        ai = None
 
     with db() as conn:
         admin = require_admin(request, conn)
-        existing = {r["title_key"]: r for r in conn.execute("SELECT id, title, title_key FROM books").fetchall()}
+        book_rows = conn.execute("SELECT id, title, title_key, aliases FROM books").fetchall()
+        existing = {r["title_key"]: r for r in book_rows}
+        alias_of = {title_key(a): r["title_key"] for r in book_rows for a in (r["aliases"] or []) if a.strip()}
         items, skipped, seen = [], [], set()
         for n, row in enumerate(rows, start=2):
             raw = row[ei] if ei < len(row) else None
             title = row[ti] if ti < len(row) else None
+            ans = row[ai] if ai is not None and ai < len(row) else None
             if raw is None and title is None:
                 continue
             if not raw or not str(raw).strip():
@@ -1221,23 +1311,42 @@ async def admin_import(request: Request, commit: bool = False, excerpt_col: int 
             if len(text) < MIN_EXCERPT_LEN:
                 skipped.append({"row": n, "reason": f"parcha juda qisqa ({len(text)} belgi)"})
                 continue
-            key = (title_key(title), hashlib.md5(text.encode()).hexdigest())
+            answer = str(ans).strip() if ans is not None and str(ans).strip() else None
+            if answer is None and title_key(title) not in existing and title_key(title) not in alias_of:
+                m = ANSWER_CELL_RE.match(title)
+                if m:
+                    inner = title_key(m.group(2))
+                    if inner in existing or inner in alias_of or QUESTION_TEXT_RE.search(text):
+                        answer, title = m.group(1).strip(), clean_title(m.group(2))
+            payload = answer_payload(answer) if answer else None
+            bkey = title_key(title)
+            bkey = bkey if bkey in existing else alias_of.get(bkey, bkey)
+            if bkey in existing:
+                title = existing[bkey]["title"]
+            key = (bkey, hashlib.md5(text.encode()).hexdigest())
             if key in seen:
                 skipped.append({"row": n, "reason": "faylda takrorlangan"})
                 continue
             seen.add(key)
-            items.append({"row": n, "title": title, "key": key[0], "raw": raw, "text": text})
+            items.append({"row": n, "title": title, "key": bkey, "h": key[1], "raw": raw, "text": text, "payload": payload})
 
-        # Bazada allaqachon bor parchalar
-        in_db = set()
+        # Bazada allaqachon bor parchalar (javobli bo'lsa — savol turi yangilanadi)
+        in_db = {}
         if items:
             found = conn.execute(
-                """SELECT b.title_key, md5(e.text) AS h FROM excerpts e JOIN books b ON b.id = e.book_id
+                """SELECT b.title_key, md5(e.text) AS h, e.id, q.id AS qid, q.type, q.payload
+                   FROM excerpts e JOIN books b ON b.id = e.book_id
+                   LEFT JOIN questions q ON q.excerpt_id = e.id AND q.type IN ('excerpt_book', 'excerpt_answer')
                    WHERE md5(e.text) = ANY(%s)""",
-                ([hashlib.md5(i["text"].encode()).hexdigest() for i in items],),
+                ([i["h"] for i in items],),
             ).fetchall()
-            in_db = {(f["title_key"], f["h"]) for f in found}
-        new_items = [i for i in items if (i["key"], hashlib.md5(i["text"].encode()).hexdigest()) not in in_db]
+            in_db = {(f["title_key"], f["h"]): f for f in found}
+        new_items = [i for i in items if (i["key"], i["h"]) not in in_db]
+        upgrades = []
+        for i in items:
+            f = in_db.get((i["key"], i["h"]))
+            if f and i["payload"] and (f["type"] != "excerpt_answer" or f["payload"] != i["payload"]):
+                upgrades.append({**i, "excerpt_id": f["id"], "qid": f["qid"]})
 
         # Kitoblar: yangi va mavjud; yangi kitob nomi mavjudiga o'xshasa — ogohlantirish
         books = {}
@@ -1253,13 +1362,18 @@ async def admin_import(request: Request, commit: bool = False, excerpt_col: int 
                 if similar:
                     b["similar"] = similar[:3]
 
+        def sample(i):
+            return {"row": i["row"], "title": i["title"], "text": i["text"][:200],
+                    "answer": " / ".join(payload_targets(i["payload"])) if i["payload"] else None}
+
         summary = {
-            "header": header, "excerpt_col": ei, "title_col": ti,
+            "header": header, "excerpt_col": ei, "title_col": ti, "answer_col": ai,
             "rows": len(items) + len(skipped), "valid": len(items), "skipped": skipped[:200],
             "skipped_count": len(skipped), "already_in_db": len(items) - len(new_items),
             "new_excerpts": len(new_items), "new_books": sum(1 for b in books.values() if b["new"]),
+            "answers": sum(1 for i in items if i["payload"]), "answers_updated": len(upgrades),
             "books": sorted(books.values(), key=lambda b: (not b["new"], b["title"])),
-            "sample": [{"row": i["row"], "title": i["title"], "text": i["text"][:200]} for i in new_items[:5]],
+            "sample": [sample(i) for i in (sorted(new_items, key=lambda i: not i["payload"])[:5])],
             "committed": False,
         }
         if not commit:
@@ -1280,11 +1394,21 @@ async def admin_import(request: Request, commit: bool = False, excerpt_col: int 
             ).fetchone()
             if eid:
                 conn.execute(
-                    "INSERT INTO questions (type, excerpt_id) VALUES ('excerpt_book', %s) ON CONFLICT DO NOTHING",
-                    (eid["id"],),
+                    "INSERT INTO questions (type, excerpt_id, payload) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                    ("excerpt_answer" if i["payload"] else "excerpt_book", eid["id"], Jsonb(i["payload"] or {})),
+                )
+        for u in upgrades:
+            if u["qid"]:
+                conn.execute("UPDATE questions SET type = 'excerpt_answer', payload = %s WHERE id = %s",
+                             (Jsonb(u["payload"]), u["qid"]))
+            else:
+                conn.execute(
+                    "INSERT INTO questions (type, excerpt_id, payload) VALUES ('excerpt_answer', %s, %s) ON CONFLICT DO NOTHING",
+                    (u["excerpt_id"], Jsonb(u["payload"])),
                 )
         audit(conn, admin, "import", "import", None,
               {"file": source, "new_books": summary["new_books"], "new_excerpts": summary["new_excerpts"],
+               "answers": summary["answers"], "answers_updated": summary["answers_updated"],
                "skipped": summary["skipped_count"], "already_in_db": summary["already_in_db"]})
     summary["committed"] = True
     return summary

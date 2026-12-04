@@ -1,5 +1,7 @@
 export type Option = { book_id: number; title: string };
-export type Item = { position: number; excerpt: string; options: Option[] };
+// kind: "book" — parcha qaysi asardan; "answer" — parcha ichidagi savolga javob (faqat yozma javobda)
+export type ItemKind = "book" | "answer";
+export type Item = { position: number; kind?: ItemKind; excerpt: string; options: Option[] };
 export type Mode = "practice" | "timed";
 export type Round = {
   round_id: string;
@@ -14,7 +16,8 @@ export type AnswerResult = {
   late: boolean;
   match: MatchKind | null;
   correct_book_id: number;
-  correct_title: string;
+  kind?: ItemKind;
+  correct_title: string; // "answer" turida — savolning javobi
 };
 export type LeaderRow = { display_name: string; best_score: number; rounds_played: number };
 export type Role = "user" | "admin";

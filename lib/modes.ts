@@ -2,6 +2,7 @@ import type { Mode } from "./api";
 
 /** Javob berish usullari. Ichki nomlar (timed / practice) bazada saqlanadi, shuning uchun o'zgartirilmaydi. */
 export const TASK_TITLE = "Berilgan parcha qaysi asardan ekanligini toping";
+export const ANSWER_TASK_TITLE = "Parchani o'qing va undagi savolga javob bering";
 
 export const MODES: Record<Mode, { label: string; icon: string; seconds: number; desc: string }> = {
   timed: {

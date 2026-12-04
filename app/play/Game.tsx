@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, type AnswerResult, type Mode, type Round } from "@/lib/api";
-import { MODES, TASK_TITLE } from "@/lib/modes";
+import { ANSWER_TASK_TITLE, MODES, TASK_TITLE } from "@/lib/modes";
 
 function feedbackText(r: AnswerResult & { chosen: number | null; typed?: string }): string {
-  const title = `«${r.correct_title}»`;
+  const isAnswer = r.kind === "answer";
+  const title = isAnswer ? r.correct_title : `«${r.correct_title}»`;
   if (r.late && !r.is_correct) return `⏱ Vaqt tugadi. To'g'ri javob: ${title}`;
   if (r.is_correct) {
-    if (r.match === "typo") return `✓ To'g'ri! (kichik xato bor) To'liq nomi: ${title}`;
+    if (r.match === "typo") return `✓ To'g'ri! (kichik xato bor) ${isAnswer ? "To'g'ri yozilishi" : "To'liq nomi"}: ${title}`;
     if (r.match === "partial") return `✓ To'g'ri! To'liq nomi: ${title}`;
     return "✓ To'g'ri!";
   }
@@ -171,7 +172,7 @@ export default function Game({ mode, focus = false, list }: { mode: Mode; focus?
           <span>{Math.ceil(left! / 1000)} s</span>
         </div>
       )}
-      <h2 className="task-title">{TASK_TITLE}</h2>
+      <h2 className="task-title">{item.kind === "answer" ? ANSWER_TASK_TITLE : TASK_TITLE}</h2>
       <blockquote className="excerpt">{item.excerpt}</blockquote>
       {round.mode === "practice" ? (
         <form
@@ -182,12 +183,12 @@ export default function Game({ mode, focus = false, list }: { mode: Mode; focus?
           }}
         >
           <label className="field">
-            Asar nomi
+            {item.kind === "answer" ? "Javob" : "Asar nomi"}
             <input
               value={result ? (result.typed ?? "") : typed}
               onChange={(e) => setTyped(e.target.value)}
               disabled={!!result}
-              placeholder="Asar nomini yozing…"
+              placeholder={item.kind === "answer" ? "Javobni yozing…" : "Asar nomini yozing…"}
               maxLength={200}
               autoComplete="off"
               autoCapitalize="sentences"

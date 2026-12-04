@@ -5,7 +5,7 @@ import { Badge, Flash, Pager } from "@/components/AdminShell";
 import { admin, fmtDate, type AdminBook, type AdminExcerpt, type Paged } from "@/lib/admin";
 
 type Msg = { ok: boolean; text: string } | null;
-type Draft = { id: number | null; book_id: number | ""; text: string };
+type Draft = { id: number | null; book_id: number | ""; text: string; answer: string };
 
 export default function ExcerptsPage() {
   const [books, setBooks] = useState<AdminBook[]>([]);
@@ -77,10 +77,10 @@ export default function ExcerptsPage() {
               if (draft.book_id === "") return;
               const ok = await run(async () => {
                 if (draft.id) {
-                  await admin.updateExcerpt(draft.id, { book_id: draft.book_id as number, text: draft.text });
+                  await admin.updateExcerpt(draft.id, { book_id: draft.book_id as number, text: draft.text, answer: draft.answer.trim() });
                   return "Parcha saqlandi";
                 }
-                await admin.createExcerpt({ book_id: draft.book_id as number, text: draft.text });
+                await admin.createExcerpt({ book_id: draft.book_id as number, text: draft.text, answer: draft.answer.trim() || undefined });
                 return "Parcha qo'shildi va o'yinga kiritildi";
               });
               if (ok) setDraft(null);
@@ -98,6 +98,15 @@ export default function ExcerptsPage() {
               <textarea value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} rows={8} required minLength={40} />
               <span className="hint">{draft.text.trim().length} belgi · kamida 40. Ortiqcha bo&apos;shliq va qatordagi bo&apos;g&apos;in ko&apos;chirishlari avtomatik tozalanadi.</span>
             </label>
+            <label className="field">
+              Savolga javob (ixtiyoriy)
+              <input value={draft.answer} onChange={(e) => setDraft({ ...draft, answer: e.target.value })} maxLength={500} placeholder="masalan: Tangribaliq" />
+              <span className="hint">
+                Parcha ichida savol bo&apos;lsa («… nomini toping!»), javobini yozing. Unda o&apos;yinchi kitob nomini emas, shu javobni yozadi;
+                bu savol faqat yozma javob rejimida chiqadi va kitob nomi ko&apos;rsatilmaydi. Muqobil yozilishlar: «U-Di / Udi».
+                Bo&apos;sh qoldirilsa — oddiy «qaysi asardan» savoli.
+              </span>
+            </label>
             {draft.id && (
               <p className="muted small">Kitobni o&apos;zgartirsangiz, bu parcha bo&apos;yicha avval berilgan javoblar ham yangi kitobga bog&apos;lanadi.</p>
             )}
@@ -109,7 +118,7 @@ export default function ExcerptsPage() {
         </div>
       ) : (
         <div className="row">
-          <button className="btn primary" onClick={() => edit({ id: null, book_id: bookId, text: "" })}>+ Yangi parcha</button>
+          <button className="btn primary" onClick={() => edit({ id: null, book_id: bookId, text: "", answer: "" })}>+ Yangi parcha</button>
         </div>
       )}
 
@@ -145,13 +154,18 @@ export default function ExcerptsPage() {
                 </span>
               </div>
               <p className="excerpt-text">{e.text}</p>
+              {e.answer && (
+                <p className="small">
+                  <Badge kind="new">Savol</Badge> Javob: <b>{[e.answer, ...(e.answer_alts ?? [])].join(" / ")}</b>
+                </p>
+              )}
               <div className="row between">
                 <span className="muted small">
                   {e.source ?? "—"} · qo&apos;shilgan {fmtDate(e.created_at, false)}
                   {e.updated_at ? ` · tahrirlangan ${fmtDate(e.updated_at)}` : ""}
                 </span>
                 <span className="actions">
-                  <button className="link-btn" onClick={() => edit({ id: e.id, book_id: e.book_id, text: e.text })}>Tahrirlash</button>
+                  <button className="link-btn" onClick={() => edit({ id: e.id, book_id: e.book_id, text: e.text, answer: e.answer ? [e.answer, ...(e.answer_alts ?? [])].join(" / ") : "" })}>Tahrirlash</button>
                   <button
                     className="link-btn"
                     disabled={busy}
