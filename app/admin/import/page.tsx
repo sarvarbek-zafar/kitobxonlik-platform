@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/AdminShell";
-import { admin, type CatalogSummary, type ImportSummary } from "@/lib/admin";
+import { admin, type CatalogSummary, type ImportSummary, type SummaryImport } from "@/lib/admin";
 
 function ExcerptImport() {
   const [file, setFile] = useState<File | null>(null);
@@ -271,19 +271,187 @@ function CatalogImport() {
   );
 }
 
+function SummariesImport() {
+  const [file, setFile] = useState<File | null>(null);
+  const [sum, setSum] = useState<SummaryImport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(f: File, opts: { commit: boolean; create_books?: boolean; book_col?: number; body_col?: number }) {
+    setBusy(true);
+    setError(null);
+    try {
+      setSum(await admin.importSummaries(f, opts));
+    } catch (e) {
+      if (!opts.commit) setSum(null);
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const cols = sum ? { book_col: sum.book_col, body_col: sum.body_col, create_books: sum.create_books } : {};
+  const setCol = (k: "book_col" | "body_col", v: number) => file && run(file, { ...cols, commit: false, [k]: v });
+
+  return (
+    <>
+      <div className="panel">
+        <h2 className="h3">Excel&apos;dan asar xulosalari yuklash</h2>
+        <p className="muted small">
+          .xlsx fayl, birinchi qatorda sarlavhalar: <b>Kitob</b> | <b>Xulosa</b> | Sarlavha (ixtiyoriy) | Manba (ixtiyoriy).
+          Bitta kitob bir nechta qatorda kelishi mumkin — har bir qator alohida xulosa bo&apos;ladi (masalan, «Qisqa mazmun» va «Asosiy g&apos;oya»).
+          Katak ichidagi yangi qatorlar xatboshi sifatida saqlanadi. Bazada aynan shunday matn bo&apos;lsa, qayta qo&apos;shilmaydi.{" "}
+          <a href="/shablonlar/xulosalar.xlsx" download className="link">Shablonni yuklab olish</a>
+        </p>
+        <input
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
+            setSum(null);
+            if (f) run(f, { commit: false });
+          }}
+        />
+        {busy && <p className="muted">Fayl tekshirilmoqda…</p>}
+        {error && <p className="error">{error}</p>}
+      </div>
+
+      {sum && (
+        <>
+          {sum.committed && <div className="notice">✓ Saqlandi: {sum.new_summaries} ta xulosa.</div>}
+          {!sum.committed && (
+            <div className="panel">
+              <div className="row wrap">
+                <label className="field">
+                  Kitob nomi ustuni
+                  <select value={sum.book_col} onChange={(e) => setCol("book_col", Number(e.target.value))} disabled={busy}>
+                    {sum.header.map((h, i) => <option key={i} value={i}>{h || `${i + 1}-ustun`}</option>)}
+                  </select>
+                </label>
+                <label className="field">
+                  Xulosa matni ustuni
+                  <select value={sum.body_col} onChange={(e) => setCol("body_col", Number(e.target.value))} disabled={busy}>
+                    {sum.header.map((h, i) => <option key={i} value={i}>{h || `${i + 1}-ustun`}</option>)}
+                  </select>
+                </label>
+              </div>
+              <p className="muted small">
+                Sarlavha: {sum.title_col !== null ? `«${sum.header[sum.title_col]}» ustuni` : "ustun topilmadi"} · Manba:{" "}
+                {sum.source_col !== null ? `«${sum.header[sum.source_col]}» ustuni` : "ustun topilmadi"}
+              </p>
+            </div>
+          )}
+          <div className="admin-tiles">
+            <div className="panel stat"><span className="stat-n">{sum.rows}</span><span>Qator</span></div>
+            <div className="panel stat"><span className="stat-n">{sum.new_summaries}</span><span>Yangi xulosa</span></div>
+            <div className="panel stat"><span className="stat-n">{sum.already_in_db}</span><span>Bazada bor</span></div>
+            <div className="panel stat"><span className="stat-n">{sum.skipped_count}</span><span>O&apos;tkazib yuboriladi</span></div>
+          </div>
+
+          {sum.unknown_books.length > 0 && (
+            <div className="panel">
+              <h2 className="h3">Bazada yo&apos;q kitoblar</h2>
+              <p className="muted small">
+                Nomi yozilishi katalogdagidan farq qilishi mumkin. Excel&apos;da nomni tuzating yoki Admin → Kitoblar&apos;da muqobil nom qo&apos;shing
+                va faylni qayta tanlang.
+              </p>
+              <ul className="plain-list small">
+                {sum.unknown_books.map((u) => (
+                  <li key={u.title}>
+                    <b>«{u.title}»</b> — {u.rows} qator
+                    {u.similar.length > 0 && <> · o&apos;xshashi: {u.similar.map((t) => `«${t}»`).join(", ")}</>}
+                  </li>
+                ))}
+              </ul>
+              {!sum.committed && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={sum.create_books}
+                    disabled={busy}
+                    onChange={(e) => file && run(file, { ...cols, commit: false, create_books: e.target.checked })}
+                  />{" "}
+                  Bu kitoblarni yangi kitob sifatida yaratish
+                </label>
+              )}
+            </div>
+          )}
+
+          {sum.books.length > 0 && (
+            <div className="panel">
+              <h2 className="h3">Kitoblar bo&apos;yicha</h2>
+              <ul className="plain-list small">
+                {sum.books.map((b) => <li key={b.title}>«{b.title}» — {b.new} ta yangi xulosa</li>)}
+              </ul>
+            </div>
+          )}
+
+          {sum.sample.length > 0 && !sum.committed && (
+            <div className="panel">
+              <h2 className="h3">Namuna</h2>
+              <ul className="plain-list">
+                {sum.sample.map((x) => (
+                  <li key={x.row}>
+                    <b>{x.book}</b>
+                    {x.title && <> — {x.title}</>} <span className="muted small">({x.row}-qator)</span>
+                    <div className="muted small">{x.text}…</div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {sum.skipped_count > 0 && (
+            <div className="panel">
+              <h2 className="h3">O&apos;tkazib yuboriladigan qatorlar</h2>
+              <ul className="plain-list small">
+                {sum.skipped.map((x, i) => <li key={i}>{x.row}-qator: {x.reason}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {!sum.committed && (
+            <div className="row">
+              <button className="btn primary" disabled={busy || !file || sum.new_summaries === 0} onClick={() => file && run(file, { ...cols, commit: true })}>
+                {sum.new_summaries === 0 ? "Yangi xulosa yo'q" : `Saqlash: ${sum.new_summaries} ta xulosa`}
+              </button>
+            </div>
+          )}
+          {sum.committed && (
+            <div className="row">
+              <Link href="/admin/xulosalar" className="btn ghost">Xulosalarni ko&apos;rish</Link>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+type Tab = "excerpts" | "catalog" | "summaries";
+const TABS: { v: Tab; l: string }[] = [
+  { v: "excerpts", l: "Parchalar" },
+  { v: "summaries", l: "Xulosalar" },
+  { v: "catalog", l: "Katalog" },
+];
+
 export default function ImportPage() {
-  const [tab, setTab] = useState<"excerpts" | "catalog">("excerpts");
+  const [tab, setTab] = useState<Tab>("excerpts");
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t === "catalog" || t === "summaries") setTab(t);
+  }, []);
   return (
     <>
       <div className="tabs inline" role="tablist">
-        <button role="tab" aria-selected={tab === "excerpts"} className={tab === "excerpts" ? "tab active" : "tab"} onClick={() => setTab("excerpts")}>
-          Parchalar
-        </button>
-        <button role="tab" aria-selected={tab === "catalog"} className={tab === "catalog" ? "tab active" : "tab"} onClick={() => setTab("catalog")}>
-          Katalog
-        </button>
+        {TABS.map((t) => (
+          <button key={t.v} role="tab" aria-selected={tab === t.v} className={tab === t.v ? "tab active" : "tab"} onClick={() => setTab(t.v)}>
+            {t.l}
+          </button>
+        ))}
       </div>
-      {tab === "excerpts" ? <ExcerptImport /> : <CatalogImport />}
+      {tab === "excerpts" ? <ExcerptImport /> : tab === "summaries" ? <SummariesImport /> : <CatalogImport />}
     </>
   );
 }

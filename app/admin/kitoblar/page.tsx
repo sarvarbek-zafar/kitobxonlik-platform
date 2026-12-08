@@ -97,7 +97,7 @@ function BookRow({ b, all, lists, onDone }: { b: AdminBook; all: AdminBook[]; li
               e.preventDefault();
               const target = all.find((x) => x.id === into);
               if (!target) return;
-              if (!confirm(`«${b.title}» ning barcha parchalari «${target.title}» ga o'tkaziladi va «${b.title}» o'chiriladi. Davom etasizmi?`)) return;
+              if (!confirm(`«${b.title}» ning barcha parchalari va xulosalari «${target.title}» ga o'tkaziladi va «${b.title}» o'chiriladi. Davom etasizmi?`)) return;
               run(async () => {
                 const r = await admin.mergeBook(b.id, target.id);
                 return `Birlashtirildi: ${r.moved} ta parcha ko'chirildi${r.duplicates ? `, ${r.duplicates} ta takroriy parcha olib tashlandi` : ""}`;
@@ -132,6 +132,11 @@ function BookRow({ b, all, lists, onDone }: { b: AdminBook; all: AdminBook[]; li
       </td>
       <td className="tnum">
         <Link href={`/admin/parchalar?book=${b.id}`} className="link">{b.active_excerpts} / {b.excerpts}</Link>
+        <div className="small">
+          <Link href={`/admin/xulosalar?book=${b.id}`} className="link muted">
+            {b.summaries ? `${b.summaries} xulosa` : "+ xulosa"}
+          </Link>
+        </div>
       </td>
       <td>{b.is_active ? <Badge kind="ok">O&apos;yinda</Badge> : <Badge kind="off">Yashirin</Badge>}</td>
       <td className="actions">
@@ -149,7 +154,7 @@ function BookRow({ b, all, lists, onDone }: { b: AdminBook; all: AdminBook[]; li
           {b.is_active ? "Yashirish" : "Ko'rsatish"}
         </button>
         <button className="link-btn" onClick={() => setMode("merge")}>Birlashtirish</button>
-        {b.excerpts === 0 && !b.used && (
+        {b.excerpts === 0 && b.summaries === 0 && !b.used && (
           <button
             className="link-btn danger"
             disabled={busy}

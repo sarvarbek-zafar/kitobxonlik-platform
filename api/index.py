@@ -748,7 +748,8 @@ def catalog(list_code: str = Query("oila", alias="list", max_length=20)):
             raise HTTPException(404, "Ro'yxat topilmadi")
         rows = conn.execute(
             """SELECT b.id, b.title, b.author, b.genre, b.in_mutolaa, i.position,
-                      count(DISTINCT e.id) FILTER (WHERE q.is_active) AS excerpts
+                      count(DISTINCT e.id) FILTER (WHERE q.is_active) AS excerpts,
+                      (SELECT count(*) FROM summaries s WHERE s.book_id = b.id AND s.is_active) AS summaries
                FROM book_list_items i
                JOIN books b ON b.id = i.book_id
                LEFT JOIN excerpts e ON e.book_id = b.id
@@ -759,6 +760,46 @@ def catalog(list_code: str = Query("oila", alias="list", max_length=20)):
             (list_code,),
         ).fetchall()
     return {"list": info, "rows": rows}
+
+
+@app.get("/api/py/summaries")
+def summaries_index(list_code: str = Query("oila", alias="list", max_length=20)):
+    """Toifa ro'yxatidagi xulosasi bor kitoblar (xulosalar soni bilan)."""
+    with db() as conn:
+        info = conn.execute("SELECT code, contest, title FROM book_lists WHERE code = %s", (list_code,)).fetchone()
+        if not info:
+            raise HTTPException(404, "Ro'yxat topilmadi")
+        rows = conn.execute(
+            """SELECT b.id, b.title, b.author, b.genre, i.position, count(s.id) AS summaries
+               FROM book_list_items i
+               JOIN books b ON b.id = i.book_id AND b.is_active
+               JOIN summaries s ON s.book_id = b.id AND s.is_active
+               WHERE i.list_code = %s
+               GROUP BY b.id, i.position
+               ORDER BY i.position NULLS LAST, b.title""",
+            (list_code,),
+        ).fetchall()
+        total = conn.execute(
+            "SELECT count(*) AS n FROM book_list_items i JOIN books b ON b.id = i.book_id AND b.is_active WHERE i.list_code = %s",
+            (list_code,),
+        ).fetchone()["n"]
+    return {"list": info, "rows": rows, "books_in_list": total}
+
+
+@app.get("/api/py/books/{book_id}/summaries")
+def book_summaries(book_id: int):
+    with db() as conn:
+        book = conn.execute(
+            "SELECT id, title, author, genre FROM books WHERE id = %s AND is_active", (book_id,)
+        ).fetchone()
+        if not book:
+            raise HTTPException(404, "Kitob topilmadi")
+        rows = conn.execute(
+            """SELECT id, title, body, source FROM summaries
+               WHERE book_id = %s AND is_active ORDER BY position, id""",
+            (book_id,),
+        ).fetchall()
+    return {"book": book, "rows": rows}
 
 
 @app.get("/api/py/me/weak-books")
@@ -919,6 +960,7 @@ def admin_books(request: Request, q: str | None = None, list_code: str | None = 
                       (SELECT count(*) FROM excerpts e WHERE e.book_id = b.id) AS excerpts,
                       (SELECT count(*) FROM excerpts e JOIN questions q ON q.excerpt_id = e.id
                         WHERE e.book_id = b.id AND q.is_active) AS active_excerpts,
+                      (SELECT count(*) FROM summaries s WHERE s.book_id = b.id) AS summaries,
                       EXISTS (SELECT 1 FROM round_items ri
                               WHERE ri.correct = b.id OR ri.options @> to_jsonb(b.id)) AS used
                FROM books b
@@ -1028,6 +1070,19 @@ def admin_book_merge(book_id: int, body: MergeIn, request: Request):
         moved = conn.execute(
             "UPDATE excerpts SET book_id = %s, updated_at = now() WHERE book_id = %s RETURNING id", (dst["id"], src["id"])
         ).fetchall()
+        # xulosalar ham ko'chadi (maqsadda aynan shunday matn bo'lsa — takror o'chiriladi)
+        conn.execute(
+            """DELETE FROM summaries s WHERE s.book_id = %s
+               AND EXISTS (SELECT 1 FROM summaries d WHERE d.book_id = %s AND md5(d.body) = md5(s.body))""",
+            (src["id"], dst["id"]),
+        )
+        conn.execute(
+            """UPDATE summaries SET book_id = %s,
+                      position = position + (SELECT COALESCE(max(position) + 1, 0) FROM summaries WHERE book_id = %s),
+                      updated_at = now()
+               WHERE book_id = %s""",
+            (dst["id"], dst["id"], src["id"]),
+        )
         conn.execute("UPDATE round_items SET correct = %s WHERE correct = %s", (dst["id"], src["id"]))
         conn.execute(
             """UPDATE round_items SET options = (
@@ -1059,6 +1114,9 @@ def admin_book_delete(book_id: int, request: Request):
         n = conn.execute("SELECT count(*) AS n FROM excerpts WHERE book_id = %s", (book_id,)).fetchone()["n"]
         if n:
             raise HTTPException(409, f"Kitobda {n} ta parcha bor. Avval ularni o'chiring yoki kitobni yashiring.")
+        n = conn.execute("SELECT count(*) AS n FROM summaries WHERE book_id = %s", (book_id,)).fetchone()["n"]
+        if n:
+            raise HTTPException(409, f"Kitobda {n} ta xulosa bor. Avval ularni o'chiring yoki kitobni yashiring.")
         if conn.execute(
             "SELECT 1 FROM round_items WHERE correct = %s OR options @> to_jsonb(%s::bigint) LIMIT 1", (book_id, book_id)
         ).fetchone():
@@ -1237,6 +1295,293 @@ def admin_excerpt_delete(excerpt_id: int, request: Request):
         conn.execute("DELETE FROM excerpts WHERE id = %s", (excerpt_id,))
         audit(conn, admin, "excerpt.delete", "excerpt", excerpt_id, {"book": e["book"], "text": e["text"][:120]})
     return {"ok": True}
+
+
+# ---------- Admin: asar xulosalari ----------
+SUMMARY_MIN_LEN = 20
+SUMMARY_MAX_LEN = 60000
+
+
+def clean_summary(text: str) -> str:
+    """Xulosa matni: xatboshilar (qatorlar) saqlanadi, har biri ichidagi bo'shliqlar tozalanadi."""
+    t = text.replace("\r\n", "\n").replace("\r", "\n").replace("­", "")
+    t = re.sub(r"(\w)-[ \t]*\n[ \t]*(\w)", r"\1\2", t)  # bo'g'in ko'chirishi
+    paras = [clean_text(p) for p in t.split("\n")]
+    return "\n\n".join(p for p in paras if p)
+
+
+def _check_summary(body: str) -> str:
+    b = clean_summary(body)
+    if len(b) < SUMMARY_MIN_LEN:
+        raise HTTPException(422, f"Xulosa juda qisqa (kamida {SUMMARY_MIN_LEN} belgi)")
+    if len(b) > SUMMARY_MAX_LEN:
+        raise HTTPException(422, f"Xulosa juda uzun ({SUMMARY_MAX_LEN} belgidan oshmasin)")
+    return b
+
+
+def _opt(s: str | None, limit: int) -> str | None:
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s[:limit] or None
+
+
+class SummaryIn(BaseModel):
+    book_id: int
+    body: str = Field(min_length=1, max_length=SUMMARY_MAX_LEN + 5000)
+    title: str | None = Field(default=None, max_length=200)
+    source: str | None = Field(default=None, max_length=300)
+
+
+class SummaryPatch(BaseModel):
+    book_id: int | None = None
+    body: str | None = Field(default=None, max_length=SUMMARY_MAX_LEN + 5000)
+    title: str | None = Field(default=None, max_length=200)   # "" — sarlavhani olib tashlash
+    source: str | None = Field(default=None, max_length=300)  # "" — manbani olib tashlash
+    position: int | None = Field(default=None, ge=0, le=10000)
+    is_active: bool | None = None
+
+
+SUMMARY_SELECT = """
+    SELECT s.id, s.book_id, b.title AS book, s.title, s.body, s.source, s.position, s.is_active,
+           s.created_at, s.updated_at,
+           (SELECT count(*) FROM summaries x WHERE x.book_id = s.book_id) AS book_summaries
+    FROM summaries s JOIN books b ON b.id = s.book_id
+"""
+
+
+def _summary_or_404(conn, summary_id: int):
+    row = conn.execute(SUMMARY_SELECT + " WHERE s.id = %s", (summary_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Xulosa topilmadi")
+    return row
+
+
+def _summary_dup(conn, book_id: int, body: str, except_id: int | None = None):
+    return conn.execute(
+        "SELECT id FROM summaries WHERE book_id = %s AND md5(body) = md5(%s) AND id IS DISTINCT FROM %s",
+        (book_id, body, except_id),
+    ).fetchone()
+
+
+def _next_position(conn, book_id: int) -> int:
+    return conn.execute(
+        "SELECT COALESCE(max(position) + 1, 0) AS p FROM summaries WHERE book_id = %s", (book_id,)
+    ).fetchone()["p"]
+
+
+@app.get("/api/py/admin/summaries")
+def admin_summaries(request: Request, q: str | None = None, book_id: int | None = None,
+                    status: Literal["all", "active", "hidden"] = "all", page: int = 1):
+    limit, offset = _page(page)
+    where = ["(%(q)s::text IS NULL OR s.body ILIKE %(q)s OR s.title ILIKE %(q)s OR b.title ILIKE %(q)s)",
+             "(%(book)s::bigint IS NULL OR s.book_id = %(book)s)"]
+    if status == "active":
+        where.append("s.is_active")
+    elif status == "hidden":
+        where.append("NOT s.is_active")
+    params = {"q": _like(q), "book": book_id}
+    with db() as conn:
+        require_admin(request, conn)
+        total = conn.execute(
+            f"SELECT count(*) AS n FROM summaries s JOIN books b ON b.id = s.book_id WHERE {' AND '.join(where)}",
+            params,
+        ).fetchone()["n"]
+        rows = conn.execute(
+            SUMMARY_SELECT + f" WHERE {' AND '.join(where)} ORDER BY b.title, s.position, s.id LIMIT %(limit)s OFFSET %(offset)s",
+            {**params, "limit": limit, "offset": offset},
+        ).fetchall()
+    return {"rows": rows, "total": total, "page": max(1, page), "page_size": PAGE_SIZE}
+
+
+@app.post("/api/py/admin/summaries")
+def admin_summary_create(body: SummaryIn, request: Request):
+    text = _check_summary(body.body)
+    with db() as conn:
+        admin = require_admin(request, conn)
+        book = _book_or_404(conn, body.book_id)
+        if _summary_dup(conn, book["id"], text):
+            raise HTTPException(409, "Bu kitobda aynan shunday xulosa bor")
+        sid = conn.execute(
+            """INSERT INTO summaries (book_id, title, body, source, position, created_by)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (book["id"], _opt(body.title, 200), text, _opt(body.source, 300), _next_position(conn, book["id"]), admin["id"]),
+        ).fetchone()["id"]
+        audit(conn, admin, "summary.create", "summary", sid,
+              {"book": book["title"], "title": _opt(body.title, 200), "text": text[:120]})
+        return _summary_or_404(conn, sid)
+
+
+@app.patch("/api/py/admin/summaries/{summary_id}")
+def admin_summary_update(summary_id: int, body: SummaryPatch, request: Request):
+    with db() as conn:
+        admin = require_admin(request, conn)
+        old = _summary_or_404(conn, summary_id)
+        new = {
+            "book_id": old["book_id"], "title": old["title"], "body": old["body"],
+            "source": old["source"], "position": old["position"], "is_active": old["is_active"],
+        }
+        if body.book_id is not None and body.book_id != old["book_id"]:
+            new["book_id"] = _book_or_404(conn, body.book_id)["id"]
+        if body.body is not None:
+            new["body"] = _check_summary(body.body)
+        if body.title is not None:
+            new["title"] = _opt(body.title, 200)
+        if body.source is not None:
+            new["source"] = _opt(body.source, 300)
+        if body.position is not None:
+            new["position"] = body.position
+        if body.is_active is not None:
+            new["is_active"] = body.is_active
+        changes = {k: [old[k] if k != "body" else old[k][:80], v if k != "body" else v[:80]]
+                   for k, v in new.items() if v != old[k]}
+        if not changes:
+            return old
+        if ("book_id" in changes or "body" in changes) and _summary_dup(conn, new["book_id"], new["body"], summary_id):
+            raise HTTPException(409, "Bu kitobda aynan shunday xulosa bor")
+        conn.execute(
+            """UPDATE summaries SET book_id = %(book_id)s, title = %(title)s, body = %(body)s, source = %(source)s,
+                      position = %(position)s, is_active = %(is_active)s, updated_at = now()
+               WHERE id = %(id)s""",
+            {**new, "id": summary_id},
+        )
+        action = ("summary.hide" if not new["is_active"] else "summary.show") if set(changes) == {"is_active"} else "summary.update"
+        audit(conn, admin, action, "summary", summary_id, {"book": old["book"], "changes": changes})
+        return _summary_or_404(conn, summary_id)
+
+
+@app.delete("/api/py/admin/summaries/{summary_id}")
+def admin_summary_delete(summary_id: int, request: Request):
+    with db() as conn:
+        admin = require_admin(request, conn)
+        s_ = _summary_or_404(conn, summary_id)
+        conn.execute("DELETE FROM summaries WHERE id = %s", (summary_id,))
+        audit(conn, admin, "summary.delete", "summary", summary_id,
+              {"book": s_["book"], "title": s_["title"], "text": s_["body"][:120]})
+    return {"ok": True}
+
+
+@app.post("/api/py/admin/summary-import")
+async def admin_summary_import(request: Request, commit: bool = False, create_books: bool = False,
+                               book_col: int | None = None, body_col: int | None = None,
+                               filename: str = "xulosalar.xlsx"):
+    """Xulosalar Excel'i: Kitob | Xulosa | Sarlavha (ixtiyoriy) | Manba (ixtiyoriy).
+    Bitta kitob bir nechta qatorda kelishi mumkin — har bir qator alohida xulosa.
+    Kitob rasmiy yoki muqobil nomi orqali topiladi; topilmasa — create_books=true bo'lmaguncha o'tkazib yuboriladi."""
+    with db() as conn:
+        require_admin(request, conn)
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "Fayl yuborilmadi")
+    if len(data) > IMPORT_MAX_BYTES:
+        raise HTTPException(413, "Fayl juda katta (4 MB dan oshmasin). Uni bir necha qismga bo'ling.")
+    header, rows = _read_xlsx(data)
+    if not header:
+        raise HTTPException(422, "Faylning birinchi qatorida ustun sarlavhalari bo'lishi kerak")
+    bi = book_col if book_col is not None else _guess_col(header, ("kitob", "asar", "title", "book"), 0)
+    xi = body_col if body_col is not None else _guess_col(header, ("xulosa", "mazmun", "matn", "summary", "text"), 1)
+    if not (0 <= bi < len(header) and 0 <= xi < len(header)) or bi == xi:
+        raise HTTPException(422, "Kitob va xulosa ustunlari to'g'ri tanlanmagan")
+    hi = _col(header, "sarlavha", "mavzu", "turi", "heading")
+    si = _col(header, "manba", "source")
+    hi = None if hi in (bi, xi) else hi
+    si = None if si in (bi, xi, hi) else si
+
+    def cell(row, i):
+        v = row[i] if i is not None and i < len(row) else None
+        return str(v) if v is not None else ""
+
+    with db() as conn:
+        admin = require_admin(request, conn)
+        book_rows = conn.execute("SELECT id, title, title_key, aliases FROM books").fetchall()
+        by_key = {r["title_key"]: r for r in book_rows}
+        for r in book_rows:
+            for a in r["aliases"] or []:
+                by_key.setdefault(title_key(a), r)
+        items, skipped, seen, unknown, total_rows = [], [], set(), {}, 0
+        for n, row in enumerate(rows, start=2):
+            title, body = clean_title(cell(row, bi)), cell(row, xi)
+            if not title and not body.strip():
+                continue
+            total_rows += 1
+            if not title:
+                skipped.append({"row": n, "reason": "kitob nomi bo'sh"})
+                continue
+            text = clean_summary(body)
+            if len(text) < SUMMARY_MIN_LEN:
+                skipped.append({"row": n, "reason": "xulosa bo'sh yoki juda qisqa"})
+                continue
+            if len(text) > SUMMARY_MAX_LEN:
+                skipped.append({"row": n, "reason": f"xulosa juda uzun ({len(text)} belgi)"})
+                continue
+            key = title_key(title)
+            book = by_key.get(key)
+            if not book:
+                u = unknown.setdefault(key, {"title": title, "rows": []})
+                u["rows"].append(n)
+                if not create_books:
+                    continue
+            h = hashlib.md5(text.encode()).hexdigest()
+            if (key if not book else book["title_key"], h) in seen:
+                skipped.append({"row": n, "reason": "faylda takrorlangan"})
+                continue
+            seen.add((key if not book else book["title_key"], h))
+            items.append({"row": n, "book": book, "key": key, "title_in": title, "heading": _opt(cell(row, hi), 200),
+                          "source": _opt(cell(row, si), 300), "body": text, "h": h})
+
+        for k, u in unknown.items():
+            u["similar"] = [b["title"] for b in book_rows
+                            if title_match(u["title"], b["title"])[0] >= 1 or title_match(b["title"], u["title"])[0] >= 1][:3]
+            if not create_books:
+                skipped.append({"row": u["rows"][0], "reason": f"«{u['title']}» kitobi bazada yo'q ({len(u['rows'])} qator)"})
+
+        in_db = set()
+        known_ids = [i["book"]["id"] for i in items if i["book"]]
+        if known_ids:
+            in_db = {(r["book_id"], r["h"]) for r in conn.execute(
+                "SELECT book_id, md5(body) AS h FROM summaries WHERE book_id = ANY(%s)", (known_ids,)).fetchall()}
+        new_items = [i for i in items if not (i["book"] and (i["book"]["id"], i["h"]) in in_db)]
+
+        per_book = {}
+        for i in new_items:
+            t = i["book"]["title"] if i["book"] else i["title_in"]
+            per_book[t] = per_book.get(t, 0) + 1
+        summary = {
+            "header": header, "book_col": bi, "body_col": xi, "title_col": hi, "source_col": si,
+            "rows": total_rows,
+            "valid": len(items), "new_summaries": len(new_items), "already_in_db": len(items) - len(new_items),
+            "skipped": sorted(skipped, key=lambda x: x["row"])[:200], "skipped_count": len(skipped),
+            "unknown_books": [{"title": u["title"], "rows": len(u["rows"]), "similar": u["similar"]} for u in unknown.values()],
+            "create_books": create_books,
+            "books": sorted([{"title": t, "new": n} for t, n in per_book.items()], key=lambda b: b["title"]),
+            "sample": [{"row": i["row"], "book": i["book"]["title"] if i["book"] else i["title_in"],
+                        "title": i["heading"], "text": i["body"][:240]} for i in new_items[:5]],
+            "committed": False,
+        }
+        if not commit:
+            return summary
+
+        created_books = {}
+        for i in new_items:
+            if i["book"]:
+                bid = i["book"]["id"]
+            else:
+                if i["key"] not in created_books:
+                    created_books[i["key"]] = conn.execute(
+                        """INSERT INTO books (title, title_key) VALUES (%s, %s)
+                           ON CONFLICT (title_key) DO UPDATE SET title_key = EXCLUDED.title_key RETURNING id""",
+                        (i["title_in"], i["key"]),
+                    ).fetchone()["id"]
+                bid = created_books[i["key"]]
+            conn.execute(
+                """INSERT INTO summaries (book_id, title, body, source, position, created_by)
+                   VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (book_id, md5(body)) DO NOTHING""",
+                (bid, i["heading"], i["body"], i["source"], _next_position(conn, bid), admin["id"]),
+            )
+        source = re.sub(r"[^\w.\- ]", "", filename)[:100] or "xulosalar.xlsx"
+        audit(conn, admin, "summary.import", "import", None,
+              {"file": source, "new_summaries": len(new_items), "new_books": len(created_books),
+               "already_in_db": summary["already_in_db"], "skipped": summary["skipped_count"]})
+    summary["committed"] = True
+    return summary
 
 
 # ---------- Admin: Excel importi ----------
@@ -1665,7 +2010,7 @@ def admin_user_reset_password(user_id: UUID, request: Request):
 # ---------- Admin: jurnal ----------
 
 @app.get("/api/py/admin/audit")
-def admin_audit(request: Request, entity: Literal["all", "book", "excerpt", "user", "import"] = "all", page: int = 1):
+def admin_audit(request: Request, entity: Literal["all", "book", "excerpt", "summary", "user", "import"] = "all", page: int = 1):
     limit, offset = _page(page)
     with db() as conn:
         require_admin(request, conn)

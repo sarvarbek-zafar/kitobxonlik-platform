@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     actor_id    UUID REFERENCES players(id) ON DELETE SET NULL,
     actor_name  TEXT NOT NULL,                -- o'yinchi o'chirilsa ham ism qolsin
     action      TEXT NOT NULL,                -- masalan: book.update, excerpt.hide, user.block
-    entity      TEXT NOT NULL,                -- book | excerpt | user | import
+    entity      TEXT NOT NULL,                -- book | excerpt | summary | user | import
     entity_id   TEXT,
     details     JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -178,6 +178,26 @@ ALTER TABLE players ADD COLUMN IF NOT EXISTS list_chosen_at TIMESTAMPTZ;
 ALTER TABLE rounds ADD COLUMN IF NOT EXISTS list_code TEXT REFERENCES book_lists(code);
 ALTER TABLE rounds ADD COLUMN IF NOT EXISTS focus BOOLEAN NOT NULL DEFAULT false;
 
+
+-- 2f. Asar xulosalari: bitta kitobga bir nechta xulosa (qisqa mazmun, g'oya, obrazlar ...).
+--     Matndagi xatboshilar (bo'sh qator) saqlanadi.
+CREATE TABLE IF NOT EXISTS summaries (
+    id          BIGSERIAL PRIMARY KEY,
+    book_id     BIGINT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    title       TEXT,                          -- ixtiyoriy sarlavha: "Qisqa mazmun", "Asosiy g'oya"
+    body        TEXT NOT NULL,
+    source      TEXT,                          -- muallif yoki manba (ixtiyoriy)
+    position    INT NOT NULL DEFAULT 0,        -- kitob ichidagi tartib
+    is_active   BOOLEAN NOT NULL DEFAULT true, -- false — foydalanuvchilarga ko'rinmaydi
+    created_by  UUID REFERENCES players(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ,
+    CONSTRAINT summaries_body_len CHECK (char_length(body) BETWEEN 20 AND 60000),
+    CONSTRAINT summaries_title_len CHECK (title IS NULL OR char_length(title) <= 200)
+);
+CREATE INDEX IF NOT EXISTS summaries_book_idx ON summaries (book_id, position, id);
+-- bitta kitobda aynan bir xil matn ikki marta saqlanmasin (Excel qayta yuklanganda)
+CREATE UNIQUE INDEX IF NOT EXISTS summaries_book_body_md5_uq ON summaries (book_id, md5(body));
 
 -- ---------------------------------------------------------------------
 -- 3. Indekslar

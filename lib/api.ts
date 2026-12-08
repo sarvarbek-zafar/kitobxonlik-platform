@@ -32,6 +32,9 @@ export type Player = {
   list_code: string | null; // tanlov va toifa (bir marta tanlanadi)
 };
 export type BookList = { code: string; contest: string; title: string; books: number; books_with_excerpts: number };
+export type SummaryBook = { id: number; title: string; author: string | null; genre: string | null; position: number | null; summaries: number };
+export type Summary = { id: number; title: string | null; body: string; source: string | null };
+
 export type CatalogBook = {
   id: number;
   title: string;
@@ -40,6 +43,7 @@ export type CatalogBook = {
   in_mutolaa: boolean;
   position: number | null;
   excerpts: number;
+  summaries: number;
 };
 export type WeakBook = { id: number; title: string; author: string | null; asked: number; wrong: number; correct_pct: number };
 export type Stats = {
@@ -96,4 +100,12 @@ export const api = {
   catalog: (list: string) =>
     call<{ list: { code: string; contest: string; title: string }; rows: CatalogBook[] }>(`/catalog?list=${encodeURIComponent(list)}`),
   weakBooks: () => call<{ rows: WeakBook[] }>("/me/weak-books"),
+  summaryBooks: (list: string) =>
+    call<{ list: { code: string; contest: string; title: string }; rows: SummaryBook[]; books_in_list: number }>(
+      `/summaries?list=${encodeURIComponent(list)}`,
+    ),
+  bookSummaries: (bookId: number) =>
+    call<{ book: { id: number; title: string; author: string | null; genre: string | null }; rows: Summary[] }>(
+      `/books/${bookId}/summaries`,
+    ),
 };

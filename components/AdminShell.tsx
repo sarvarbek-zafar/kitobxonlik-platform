@@ -9,6 +9,7 @@ const sections = [
   { href: "/admin", label: "Umumiy" },
   { href: "/admin/kitoblar", label: "Kitoblar" },
   { href: "/admin/parchalar", label: "Parchalar" },
+  { href: "/admin/xulosalar", label: "Xulosalar" },
   { href: "/admin/import", label: "Excel import" },
   { href: "/admin/foydalanuvchilar", label: "Foydalanuvchilar" },
   { href: "/admin/jurnal", label: "Jurnal" },

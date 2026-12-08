@@ -449,3 +449,31 @@ input[type="file"] { padding: 10px; }
 .modal .list-picker { grid-template-columns: repeat(2, 1fr); }
 @media (max-width: 480px) { .modal .list-picker { grid-template-columns: 1fr; } }
 .admin-list { max-width: 420px; }
+
+/* ---------- Asar xulosasi ---------- */
+.row .field.grow { flex: 1 1 260px; }
+.summary-text p { margin: 0 0 .8em; line-height: 1.7; }
+.summary-text p:last-child { margin-bottom: 0; }
+.summary-layout { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: 16px; align-items: start; }
+.summary-books { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 90px; max-height: calc(100vh - 110px); overflow: auto; }
+.summary-book-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.summary-book-list button {
+  width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px;
+  border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--text); cursor: pointer; font: inherit;
+}
+.summary-book-list button:hover { background: rgba(255, 255, 255, .05); }
+.summary-book-list button.active { border-color: var(--glass-border); background: var(--ok-soft); }
+.summary-reader { min-height: 240px; }
+.summary-reader .tabs { margin: 10px 0 14px; }
+.summary-title { margin: 0; font-size: 1.5rem; }
+.summary-reader .summary-text { font-size: 1.02rem; max-width: 72ch; }
+.summary-back { display: none; }
+@media (max-width: 820px) {
+  .summary-layout { grid-template-columns: 1fr; }
+  .summary-books { position: static; max-height: none; }
+  .summary-layout.has-book .summary-books { display: none; }
+  .summary-layout:not(.has-book) .summary-reader { display: none; }
+  .summary-back { display: inline-block; margin-bottom: 6px; }
+}
+.summary-foot { margin-top: 18px; }
+.read-more { align-self: flex-start; }

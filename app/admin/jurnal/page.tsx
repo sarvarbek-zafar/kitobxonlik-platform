@@ -16,6 +16,12 @@ const ACTIONS: Record<string, string> = {
   "excerpt.hide": "Parchani yashirdi",
   "excerpt.show": "Parchani o'yinga qaytardi",
   "excerpt.delete": "Parchani o'chirdi",
+  "summary.create": "Xulosa qo'shdi",
+  "summary.update": "Xulosani tahrirladi",
+  "summary.hide": "Xulosani yashirdi",
+  "summary.show": "Xulosani qayta ko'rsatdi",
+  "summary.delete": "Xulosani o'chirdi",
+  "summary.import": "Excel'dan xulosalar yukladi",
   import: "Excel'dan import qildi",
   "catalog.import": "Katalogni yukladi",
   "user.list": "Toifani o'zgartirdi",
@@ -30,6 +36,7 @@ const FILTERS = [
   { v: "all", l: "Hammasi" },
   { v: "book", l: "Kitoblar" },
   { v: "excerpt", l: "Parchalar" },
+  { v: "summary", l: "Xulosalar" },
   { v: "import", l: "Import" },
   { v: "user", l: "Foydalanuvchilar" },
 ];
@@ -39,6 +46,7 @@ const KEYS: Record<string, string> = {
   from: "qaysi", into: "qayerga", moved: "ko'chirildi", duplicates: "takroriy", file: "fayl",
   new_books: "yangi kitob", genre: "janr", aliases: "muqobil nomlar", in_mutolaa: "Mutolaa", lists: "ro'yxatlar",
   list_code: "toifa", books: "kitoblar", renamed: "qayta nomlandi", new_excerpts: "yangi parcha", skipped: "o'tkazildi", already_in_db: "bazada bor",
+  new_summaries: "yangi xulosa", body: "matn", source: "manba", position: "tartib", answer: "javob", answers: "javobli", answers_updated: "javob qo'shildi",
 };
 
 function describe(d: Record<string, unknown>) {

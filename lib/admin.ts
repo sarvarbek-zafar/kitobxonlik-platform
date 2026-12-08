@@ -14,6 +14,7 @@ export type AdminBook = {
   created_at: string;
   excerpts: number;
   active_excerpts: number;
+  summaries: number;
   used: boolean;
 };
 
@@ -125,6 +126,41 @@ function qs(params: Record<string, string | number | boolean | null | undefined>
   return s ? `?${s}` : "";
 }
 
+export type AdminSummary = {
+  id: number;
+  book_id: number;
+  book: string;
+  title: string | null;
+  body: string;
+  source: string | null;
+  position: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string | null;
+  book_summaries: number;
+};
+
+export type SummaryImport = {
+  header: string[];
+  book_col: number;
+  body_col: number;
+  title_col: number | null;
+  source_col: number | null;
+  rows: number;
+  valid: number;
+  new_summaries: number;
+  already_in_db: number;
+  skipped: { row: number; reason: string }[];
+  skipped_count: number;
+  unknown_books: { title: string; rows: number; similar: string[] }[];
+  create_books: boolean;
+  books: { title: string; new: number }[];
+  sample: { row: number; book: string; title: string | null; text: string }[];
+  committed: boolean;
+};
+
+export type SummaryDraft = { book_id?: number; title?: string; body?: string; source?: string; position?: number; is_active?: boolean };
+
 export const admin = {
   stats: () => call<AdminStats>("/admin/stats"),
 
@@ -145,6 +181,14 @@ export const admin = {
   updateExcerpt: (id: number, b: { book_id?: number; text?: string; answer?: string; is_active?: boolean }) =>
     call<AdminExcerpt>(`/admin/excerpts/${id}`, json("PATCH", b)),
   deleteExcerpt: (id: number) => call<{ ok: boolean }>(`/admin/excerpts/${id}`, json("DELETE")),
+
+  summaries: (p: { q?: string; book_id?: number | null; status?: string; page?: number }) =>
+    call<Paged<AdminSummary>>(`/admin/summaries${qs(p)}`),
+  createSummary: (b: SummaryDraft & { book_id: number; body: string }) => call<AdminSummary>("/admin/summaries", json("POST", b)),
+  updateSummary: (id: number, b: SummaryDraft) => call<AdminSummary>(`/admin/summaries/${id}`, json("PATCH", b)),
+  deleteSummary: (id: number) => call<{ ok: boolean }>(`/admin/summaries/${id}`, json("DELETE")),
+  importSummaries: (file: File, opts: { commit: boolean; create_books?: boolean; book_col?: number; body_col?: number }) =>
+    upload<SummaryImport>("/admin/summary-import", file, opts),
 
   /** Excel faylni xom holda yuboradi (multipart emas): commit=false — oldindan ko'rish. */
   importFile: (file: File, opts: { commit: boolean; excerpt_col?: number; title_col?: number }) =>

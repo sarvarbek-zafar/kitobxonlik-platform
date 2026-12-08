@@ -80,6 +80,11 @@ export default function CatalogPage() {
                 <span className="badges">
                   {b.in_mutolaa && <span className="badge ok">Mutolaa&apos;da bor</span>}
                   {b.excerpts > 0 ? <span className="badge new">{b.excerpts} ta parcha</span> : <span className="badge off">parcha yo&apos;q</span>}
+                  {b.summaries > 0 && (
+                    <Link href={`/asar-xulosasi?list=${list}&kitob=${b.id}`} className="badge ok">
+                      Xulosa{b.summaries > 1 ? ` (${b.summaries})` : ""} →
+                    </Link>
+                  )}
                 </span>
               </div>
             </li>
